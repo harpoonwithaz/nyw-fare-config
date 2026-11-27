@@ -449,11 +449,232 @@
     });
   }
 
+  /**
+   * Validates rate tier modal inputs (strictly > $0.00, max $9999.99, up to 2 decimals)
+   */
+  function validateTierPriceInput(rawString, badInputFlag = false) {
+    const result = validateFareInput(rawString, badInputFlag);
+    if (!result.valid) {
+      return result;
+    }
+    if (Number(result.normalized) <= 0) {
+      return { valid: false, reason: 'Tier price must be greater than $0.00.' };
+    }
+    return result;
+  }
+
+  /**
+   * Applies O-D inline numeric input masking and validation to Manage Rate Tiers modal inputs
+   */
+  function initRateTierModalInputs() {
+    const modal = document.getElementById('rateTierManagerModal');
+    if (!modal) return;
+
+    const inputs = modal.querySelectorAll('input.rate-tier-price-input');
+    const resetters = [];
+
+    inputs.forEach((input) => {
+      const form = input.closest('form');
+      const submitBtn = form?.querySelector('button[type="submit"]');
+      const feedbackEl = form?.closest('td')?.querySelector('.rate-tier-input-feedback');
+      const originalPrice = normalizePrice(input.dataset.originalPrice) ?? normalizePrice(input.value) ?? '';
+
+      let lastAcceptedValue = input.value;
+      let isOverwriteMode = false;
+      let hasDecimalPoint = input.value.includes('.');
+
+      const setValidity = (isValid, message = '') => {
+        input.classList.toggle('is-invalid', !isValid);
+        if (submitBtn) {
+          submitBtn.disabled = !isValid;
+        }
+        if (feedbackEl) {
+          feedbackEl.textContent = isValid ? '' : message;
+          feedbackEl.hidden = isValid;
+        }
+      };
+
+      const resetInput = () => {
+        input.value = originalPrice;
+        lastAcceptedValue = originalPrice;
+        hasDecimalPoint = originalPrice.includes('.');
+        isOverwriteMode = false;
+        setValidity(true);
+      };
+
+      resetters.push(resetInput);
+
+      input.addEventListener('focus', () => {
+        isOverwriteMode = true;
+        hasDecimalPoint = input.value.includes('.');
+        input.select();
+      });
+
+      input.addEventListener('mousedown', () => {
+        isOverwriteMode = false;
+      });
+
+      input.addEventListener('keydown', (event) => {
+        if (event.ctrlKey || event.metaKey) {
+          if (event.key.toLowerCase() === 'a') {
+            isOverwriteMode = true;
+          }
+          return;
+        }
+
+        if (event.altKey) return;
+
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          resetInput();
+          input.blur();
+          return;
+        }
+
+        if (event.key === 'ArrowDown' && Number(input.value || 0) <= 0.01) {
+          event.preventDefault();
+          return;
+        }
+
+        if (
+          event.key === 'ArrowLeft' ||
+          event.key === 'ArrowRight' ||
+          event.key === 'ArrowUp' ||
+          event.key === 'ArrowDown' ||
+          event.key === 'Home' ||
+          event.key === 'End'
+        ) {
+          isOverwriteMode = false;
+          return;
+        }
+
+        if (event.key === 'Backspace' || event.key === 'Delete') {
+          if (isOverwriteMode) {
+            event.preventDefault();
+            isOverwriteMode = false;
+            hasDecimalPoint = false;
+            input.value = '';
+            lastAcceptedValue = '';
+            setValidity(false, 'Fare cannot be blank.');
+          }
+          return;
+        }
+
+        if (ALLOWED_CONTROL_KEYS.has(event.key)) return;
+
+        const isDigit = /^[0-9]$/.test(event.key);
+        const isDot = event.key === '.';
+
+        if (!isDigit && !isDot) {
+          event.preventDefault();
+          return;
+        }
+
+        if (isOverwriteMode) {
+          isOverwriteMode = false;
+          hasDecimalPoint = isDot;
+          input.value = '';
+          lastAcceptedValue = '';
+          return;
+        }
+
+        if (isDot && (hasDecimalPoint || input.value.includes('.'))) {
+          event.preventDefault();
+          return;
+        }
+
+        if (isDot) {
+          hasDecimalPoint = true;
+        }
+      });
+
+      input.addEventListener('paste', (event) => {
+        event.preventDefault();
+        isOverwriteMode = false;
+
+        const rawPaste = (event.clipboardData || window.clipboardData).getData('text') || '';
+        const cleaned = rawPaste.trim().replace(/^\$\s*/, '');
+        const check = validateTierPriceInput(cleaned, false);
+
+        if (check.valid) {
+          input.value = cleaned;
+          lastAcceptedValue = cleaned;
+          hasDecimalPoint = cleaned.includes('.');
+          setValidity(true);
+        } else {
+          setValidity(false, check.reason);
+        }
+      });
+
+      input.addEventListener('input', () => {
+        if (input.validity?.badInput) {
+          setValidity(false, 'Invalid numeric format.');
+          return;
+        }
+
+        const val = input.value;
+        if (val === '') {
+          lastAcceptedValue = '';
+          hasDecimalPoint = false;
+          setValidity(false, 'Fare cannot be blank.');
+          return;
+        }
+
+        if (!PARTIAL_INPUT_REGEX.test(val)) {
+          input.value = lastAcceptedValue;
+          hasDecimalPoint = lastAcceptedValue.includes('.');
+          return;
+        }
+
+        lastAcceptedValue = val;
+        hasDecimalPoint = val.includes('.');
+
+        const check = validateTierPriceInput(val, false);
+        setValidity(check.valid, check.reason || '');
+      });
+
+      input.addEventListener('blur', () => {
+        const check = validateTierPriceInput(input.value, input.validity?.badInput);
+        if (check.valid) {
+          input.value = check.normalized;
+          lastAcceptedValue = check.normalized;
+          hasDecimalPoint = true;
+          setValidity(true);
+        } else {
+          setValidity(false, check.reason);
+        }
+      });
+
+      if (form) {
+        form.addEventListener('submit', (event) => {
+          const check = validateTierPriceInput(input.value, input.validity?.badInput);
+          if (!check.valid) {
+            event.preventDefault();
+            setValidity(false, check.reason);
+            input.focus();
+            return;
+          }
+          input.value = check.normalized;
+        });
+      }
+    });
+
+    modal.addEventListener('hidden.bs.modal', () => {
+      resetters.forEach((reset) => reset());
+    });
+  }
+
+  function initFareGrid() {
+    initFareGridInlineEditing();
+    initRateTierModalInputs();
+  }
+
   if (typeof document === 'undefined') return;
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', initFareGridInlineEditing);
+    document.addEventListener('DOMContentLoaded', initFareGrid);
   } else {
-    initFareGridInlineEditing();
+    initFareGrid();
   }
 })();

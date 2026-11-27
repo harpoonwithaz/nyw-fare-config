@@ -6,26 +6,40 @@
   <div th:fragment="rate-tier-modal" class="modal fade" id="rateTierManagerModal" tabindex="-1"
     aria-labelledby="rateTierManagerModalLabel" aria-hidden="true">
 
-    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
       <div class="modal-content">
 
-        <div class="modal-header bg-light">
+        <div class="modal-header">
           <div>
-            <h5 class="modal-title fw-bold mb-1" id="rateTierManagerModalLabel">
+            <h5 class="modal-title fw-bold" id="rateTierManagerModalLabel">
               <i class="bi bi-layers me-2"></i>Manage Rate Tiers
             </h5>
-            <div class="d-flex flex-wrap align-items-center gap-2 small text-muted">
-              <span th:text="${tenantContext.selectedTenant?.displayName}">Tenant</span>
+            <p class="text-muted small mb-0 mt-1">
+              Review active zonal rate tiers and stage global tier price updates across all linked zone pairs.
+            </p>
+          </div>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+
+        <div class="modal-body">
+
+          <div class="alert alert-info d-flex flex-wrap align-items-center justify-content-between gap-2" role="status">
+            <div class="d-flex align-items-center gap-2">
+              <i class="bi bi-info-circle"></i>
+              <span>
+                Showing
+                <strong th:text="${gridView != null ? #lists.size(gridView.rateTiers) : 0}">0</strong>
+                active rate tier(s) for
+                <strong th:text="${tenantContext.selectedTenant?.displayName}">Tenant</strong>
+              </span>
+            </div>
+            <div class="d-flex align-items-center gap-2">
               <span class="badge bg-primary-subtle text-primary border border-primary-subtle"
                 th:text="${tenantContext.secondaryFilter}">PRODUCT</span>
               <span th:if="${tenantContext.selectedDate != null}" class="badge bg-light text-secondary border"
                 th:text="${tenantContext.selectedDate}">2026-11-26</span>
             </div>
           </div>
-          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-        </div>
-
-        <div class="modal-body">
 
           <div th:if="${gridView == null or #lists.isEmpty(gridView.rateTiers)}"
             class="alert alert-warning d-flex align-items-center gap-2 mb-0" role="alert">
@@ -34,61 +48,69 @@
           </div>
 
           <div th:unless="${gridView == null or #lists.isEmpty(gridView.rateTiers)}" class="table-responsive">
-            <table class="table table-bordered table-hover align-middle mb-0">
+            <table class="table table-bordered table-hover align-middle rate-tier-table">
               <thead class="table-light">
                 <tr>
-                  <th scope="col" class="text-secondary small text-uppercase">Tier</th>
-                  <th scope="col" class="text-secondary small text-uppercase">Base Rate</th>
-                  <th scope="col" class="text-secondary small text-uppercase text-end">Linked Zone Cells</th>
-                  <th scope="col" class="text-secondary small text-uppercase text-end">Update Rate</th>
+                  <th scope="col" style="width: 18%;">Tier</th>
+                  <th scope="col" style="width: 22%;">Base Rate</th>
+                  <th scope="col" class="text-center" style="width: 20%;">Linked Zone Cells</th>
+                  <th scope="col" style="width: 40%;">Update Rate</th>
                 </tr>
               </thead>
               <tbody>
                 <tr th:each="tier : ${gridView.rateTiers}">
-                  <td>
-                    <span class="badge text-black" th:attr="data-tier-code=${tier.tierCode}"
-                      th:text="${tier.displayName}">Tier A</span>
-                  </td>
-                  <td>
+                  <td class="tier-color-cell fw-semibold text-dark" th:attr="data-tier-code=${tier.tierCode}"
+                    th:text="${tier.displayName}">Tier A</td>
+
+                  <td class="rate-tier-rate-cell ps-3" th:classappend="${tier.hasPendingDraft} ? 'cell-staged'">
+                    <span th:if="${tier.hasPendingDraft}" class="fare-cell-staged-dot"
+                      title="Staged draft (pending publish)"></span>
                     <span class="fw-bold font-monospace text-dark" th:text="${tier.formattedPrice}">$0.00</span>
-                    <span th:if="${tier.hasPendingDraft}"
-                      class="badge bg-primary-subtle text-primary border border-primary-subtle ms-2">
-                      Staged
-                    </span>
                   </td>
-                  <td class="text-end">
+
+                  <td class="text-center text-nowrap">
                     <span class="badge rounded-pill bg-secondary-subtle text-secondary border border-secondary-subtle"
                       th:text="${tier.linkedPairCount == 1 ? '1 cell' : tier.linkedPairCount + ' cells'}">
                       0 cells
                     </span>
                   </td>
-                  <td class="text-end">
+
+                  <td>
                     <form th:action="@{/fares/tiers/update}" method="post"
-                      class="d-flex align-items-center justify-content-end gap-2 m-0">
-                      <input type="hidden" name="tierCode" th:value="${tier.tierCode}">
-                      <div class="input-group input-group-sm" style="width: 120px;">
-                        <span class="input-group-text">$</span>
-                        <input type="number" name="newPrice" step="0.01" min="0.01" max="9999.99"
-                          class="form-control font-monospace text-end"
-                          th:value="${tier.price}"
-                          th:attr="aria-label=${'Price for ' + tier.displayName}" required>
+                      class="" novalidate>
+                      <div class="d-flex justify-content-end gap-2">
+                        <input type="hidden" name="tierCode" th:value="${tier.tierCode}">
+                        <div class="input-group input-group-sm flex-grow-1" style="max-width: 210px;">
+                          <input type="number" name="newPrice" step="0.01" min="0.01" max="9999.99" inputmode="decimal"
+                            class="form-control font-monospace fw-bold text-end rate-tier-price-input"
+                            th:value="${tier.price}"
+                            th:attr="data-original-price=${tier.price}, aria-label=${'Rate for ' + tier.displayName}"
+                            required>
+                        </div>
+                        <button type="submit" class="btn btn-sm btn-success text-nowrap">
+                          <i class="bi bi-check2-circle me-1"></i>Stage Rate
+                        </button>
                       </div>
-                      <button type="submit" class="btn btn-sm btn-primary">Update</button>
                     </form>
+                    <span class="fare-cell-feedback rate-tier-input-feedback" hidden></span>
                   </td>
                 </tr>
               </tbody>
             </table>
           </div>
 
+          <p class="text-muted small mb-0">
+            <i class="bi bi-info-circle me-1"></i>
+            Staging a tier rate saves these changes as drafts for all linked zone cells. They will not be published to
+            the platform.
+          </p>
+
         </div>
 
-        <div class="modal-footer bg-light d-flex justify-content-between align-items-center">
-          <small class="text-muted">
-            <i class="bi bi-info-circle me-1"></i>
-            Updating a tier stages changes for all linked zone cells. Bulk adjustments and single-cell reassignment are upcoming.
-          </small>
-          <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">
+            Close
+          </button>
         </div>
 
       </div>
