@@ -133,3 +133,48 @@
 .fare-cell-container.is-editing .fare-cell-revert-btn {
   display: none;
 }
+
+/* Split directional corner header for Zonal Origin x Destination matrix */
+.fare-axis-corner {
+  background-image: linear-gradient(to top right,
+      transparent calc(50% - 0.75px),
+      var(--bs-border-color, #dee2e6) 50%,
+      transparent calc(50% + 0.75px));
+}
+
+.fare-axis-corner-inner {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 48px;
+  padding: 0.3rem 0.6rem;
+  font-size: 0.68rem;
+  line-height: 1.15;
+  letter-spacing: 0.02em;
+}
+
+.fare-axis-col-label {
+  align-self: flex-end;
+  white-space: nowrap;
+}
+
+.fare-axis-row-label {
+  align-self: flex-start;
+  white-space: nowrap;
+}
+
+.fare-cell-container[data-tier-code]:not(.has-error):not(.is-editing) {
+  --bs-table-bg: var(--tier-cell-bg, transparent);
+  background-color: var(--tier-cell-bg, transparent);
+  transition: background-color 0.15s ease-in-out;
+}
+
+.fare-cell-container[data-tier-code][data-inline-editable="true"]:not(.has-error):not(.is-editing):hover {
+  --bs-table-bg: var(--tier-cell-hover-bg, #f1f5f9);
+  background-color: var(--tier-cell-hover-bg, #f1f5f9);
+}
+
+.fare-cell-container[data-tier-code].is-editing {
+  --bs-table-bg: #ffffff;
+  background-color: #ffffff;
+}

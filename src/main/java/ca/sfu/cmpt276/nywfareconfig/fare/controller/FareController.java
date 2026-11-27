@@ -21,8 +21,9 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
 
 import ca.sfu.cmpt276.nywfareconfig.caracal.exception.CaracalApiException;
-import ca.sfu.cmpt276.nywfareconfig.fare.dto.StationZoneMappingView;
-import ca.sfu.cmpt276.nywfareconfig.fare.dto.FareDraftBatchRequest;
+import java.math.BigDecimal;
+import org.springframework.web.servlet.mvc.support.RedirectAttributes;
+import ca.sfu.cmpt276.nywfareconfig.fare.dto.*;
 import ca.sfu.cmpt276.nywfareconfig.fare.service.FareDraftService;
 import ca.sfu.cmpt276.nywfareconfig.fare.service.FareService;
 import ca.sfu.cmpt276.nywfareconfig.tenant.model.Tenant;
@@ -147,6 +148,37 @@ public class FareController {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                     .body(Map.of("error", ex.getMessage()));
         }
+    }
+
+    /*
+     * Stages a global price update for all active zone cells in a rate tier
+     * and redirects back to the fare grid with flash feedback.
+     */
+    @PostMapping("/tiers/update")
+    public String updateRateTier(
+            @RequestParam String tierCode,
+            @RequestParam BigDecimal newPrice,
+            RedirectAttributes redirectAttributes) {
+
+        Tenant activeTenant = tenantContext.getSelectedTenant();
+        String activeProduct = tenantContext.getSecondaryFilter();
+        String activePricingDate = tenantContext.getSelectedDate();
+
+        try {
+            int savedCount = fareDraftService.stageGlobalTierPriceUpdate(
+                    activeTenant, activeProduct, tierCode, newPrice, activePricingDate);
+            String tierLabel = RateTierSummary.formatDisplayName(tierCode.trim().toUpperCase(Locale.ROOT));
+            String message = savedCount == 0
+                    ? "Reverted " + tierLabel + " to its baseline rate and cleared pending drafts."
+                    : "Staged " + savedCount + " zone cell update" + (savedCount == 1 ? "" : "s")
+                            + " for " + tierLabel + ".";
+            redirectAttributes.addFlashAttribute("tierUpdateSuccess", message);
+        } catch (IllegalArgumentException | CaracalApiException ex) {
+            log.warn("Unable to stage global tier price update for {}: {}", tierCode, ex.getMessage(), ex);
+            redirectAttributes.addFlashAttribute("caracalGridErrorMessage", ex.getMessage());
+        }
+
+        return "redirect:/fares";
     }
 
     /**

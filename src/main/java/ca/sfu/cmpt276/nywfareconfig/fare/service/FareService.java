@@ -1,25 +1,11 @@
 package ca.sfu.cmpt276.nywfareconfig.fare.service;
 
-import java.util.Comparator;
+import java.util.*;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.time.LocalDate;
-import java.time.LocalTime;
-import java.time.OffsetDateTime;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
+import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
-import java.util.TreeSet;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -304,9 +290,10 @@ public class FareService {
         }
 
         String formattedAt = resolveZonalPricingTimestamp(normalizedTenant, at);
-        Map<String, FareRule> ruleMap = indexRulesByCoordinates(
-                getZonalFareRulesWithFormattedAt(
-                        normalizedTenant, normalizedProduct, zones, normalizedFareClass, formattedAt));
+        List<FareRule> rules = getZonalFareRulesWithFormattedAt(
+                normalizedTenant, normalizedProduct, zones, normalizedFareClass, formattedAt);
+        Map<String, FareRule> ruleMap = indexRulesByCoordinates(rules);
+        List<RateTierSummary> rateTiers = summarizeRateTiers(rules);
 
         List<List<FareCell>> rows = new ArrayList<>();
 
@@ -319,7 +306,42 @@ public class FareService {
             rows.add(rowCells);
         }
 
-        return new FareGrid(zones, zones, rows);
+        return new FareGrid(zones, zones, rows, rateTiers);
+    }
+
+    /*
+     * Aggregates active zonal FareRules by tierCode into sorted RateTierSummary records.
+     */
+    public List<RateTierSummary> summarizeRateTiers(List<FareRule> rules) {
+        if (rules == null || rules.isEmpty()) {
+            return List.of();
+        }
+
+        Map<String, List<FareRule>> rulesByTier = new TreeMap<>();
+        for (FareRule rule : rules) {
+            if (rule == null
+                    || rule.getStatus() != FareStatus.ACTIVE
+                    || rule.getPrice() == null
+                    || isBlank(rule.getTierCode())) {
+                continue;
+            }
+            String normalizedTierCode = normalizeCode(rule.getTierCode());
+            rulesByTier.computeIfAbsent(normalizedTierCode, key -> new ArrayList<>()).add(rule);
+        }
+
+        if (rulesByTier.isEmpty()) {
+            return List.of();
+        }
+
+        List<RateTierSummary> summaries = new ArrayList<>(rulesByTier.size());
+        for (Map.Entry<String, List<FareRule>> entry : rulesByTier.entrySet()) {
+            List<FareRule> tierRules = entry.getValue();
+            BigDecimal tierPrice = tierRules.get(0).getPrice().setScale(2, RoundingMode.HALF_UP);
+            boolean hasPendingDraft = tierRules.stream().anyMatch(FareRule::isHasPendingDraft);
+            summaries.add(RateTierSummary.of(entry.getKey(), tierPrice, tierRules.size(), hasPendingDraft));
+        }
+
+        return summaries;
     }
 
     /**
