@@ -56,8 +56,8 @@
                   <option selected>Unavailable</option>
                 </select>
 
-                <select th:if="${caracalSecondaryFilterErrorMessage == null}" name="secondaryFilter" id="secondarySelect" class="form-select"
-                  onchange="this.form.submit()">
+                <select th:if="${caracalSecondaryFilterErrorMessage == null}" name="secondaryFilter"
+                  id="secondarySelect" class="form-select" onchange="this.form.submit()">
                   <option value="" th:selected="${tenantContext.secondaryFilter == null}"
                     th:text="${tenantContext.selectedTenant.odMode ? 'Select Terminal' : 'Select Ticket'}"></option>
                   <option th:each="filter : ${secondaryFilters}" th:value="${filter.code}"
@@ -66,7 +66,9 @@
                   </option>
                 </select>
 
-                <input type="date" name="pricingDate" class="form-control" onchange="this.form.submit()" th:value="${tenantContext.selectedDate}" th:disabled="${caracalSecondaryFilterErrorMessage != null}">
+                <input type="date" id="pricingDateInput" name="pricingDate" class="form-control"
+                  onchange="this.form.submit()" th:value="${tenantContext.selectedDate}"
+                  th:disabled="${caracalSecondaryFilterErrorMessage != null}">
               </div>
 
             </div>
@@ -159,15 +161,13 @@
 
                 <!-- Zonal Actions -->
                 <th:block th:if="${!tenantContext.selectedTenant.odMode}">
-                  <button type="button" class="btn btn-outline-primary btn-sm"
-                    data-bs-toggle="modal" data-bs-target="#rateTierManagerModal"
-                    th:disabled="${gridView == null}"
+                  <button type="button" class="btn btn-outline-primary btn-sm" data-bs-toggle="modal"
+                    data-bs-target="#rateTierManagerModal" th:disabled="${gridView == null}"
                     title="View all system tiers">
                     <i class="bi bi-layers me-1"></i> Manage Rate Tiers
                   </button>
-                  <button type="button" class="btn btn-outline-dark btn-sm"
-                    data-bs-toggle="offcanvas" data-bs-target="#stationZoneMappingDrawer"
-                    aria-controls="stationZoneMappingDrawer"
+                  <button type="button" class="btn btn-outline-dark btn-sm" data-bs-toggle="offcanvas"
+                    data-bs-target="#stationZoneMappingDrawer" aria-controls="stationZoneMappingDrawer"
                     title="View Station to Zone Assignments">
                     <i class="bi bi-diagram-3 me-1"></i> Station Zone Mapping
                   </button>
@@ -175,19 +175,19 @@
               </div>
 
               <!-- Edit State Actions (Close to Grid) -->
-               <!-- <th:block th:if="${tenantContext.selectedTenant.odMode}"> -->
+              <!-- <th:block th:if="${tenantContext.selectedTenant.odMode}"> -->
 
-                 <div class="d-flex align-items-center gap-2">
-                   <button type="button" class="btn btn-outline-secondary btn-sm" disabled id="discardDraftsBtn">
-                     <i class="bi bi-arrow-counterclockwise me-1"></i> Discard Drafts
-                   </button>
-                   <button type="button" class="btn btn-success btn-sm" disabled id="saveChangesBtn">
-                     <i class="bi bi-check2-circle me-1"></i> Save Rate Changes
-                     <span class="badge bg-light text-dark ms-1" id="changesCounter">0</span>
-                   </button>
-                 </div>
+              <div class="d-flex align-items-center gap-2">
+                <button type="button" class="btn btn-outline-secondary btn-sm" disabled id="discardDraftsBtn">
+                  <i class="bi bi-arrow-counterclockwise me-1"></i> Discard Drafts
+                </button>
+                <button type="button" class="btn btn-success btn-sm" disabled id="saveChangesBtn">
+                  <i class="bi bi-check2-circle me-1"></i> Save Rate Changes
+                  <span class="badge bg-light text-dark ms-1" id="changesCounter">0</span>
+                </button>
+              </div>
 
-               <!-- </th:block> -->
+              <!-- </th:block> -->
 
             </div>
 

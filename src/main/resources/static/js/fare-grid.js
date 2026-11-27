@@ -1,5 +1,5 @@
 /**
- * O-D Mode Direct Inline Rate Editing & Numeric Input Masking
+ * O-D Mode Direct Inline Rate Editing & Zonal Rate Tier Draft Editor
  */
 (() => {
   'use strict';
@@ -65,7 +65,7 @@
   }
 
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { validateFareInput };
+    module.exports = { validateFareInput, validateTierPriceInput };
   }
 
   /**
@@ -463,21 +463,44 @@
     return result;
   }
 
+  function showRateTierModalError(message) {
+    const wrapper = document.getElementById('rateTierModalFeedback');
+    if (!wrapper) return;
+    const textEl = wrapper.querySelector('.feedback-card-text');
+    if (textEl) {
+      textEl.textContent = message;
+    }
+    wrapper.hidden = false;
+  }
+
+  function hideRateTierModalError() {
+    const wrapper = document.getElementById('rateTierModalFeedback');
+    if (!wrapper) return;
+    const textEl = wrapper.querySelector('.feedback-card-text');
+    if (textEl) {
+      textEl.textContent = '';
+    }
+    wrapper.hidden = true;
+  }
+
   /**
-   * Applies O-D inline numeric input masking and validation to Manage Rate Tiers modal inputs
+   * Applies O-D inline numeric input masking, validation, and DraftStateManager staging to Manage Rate Tiers modal inputs
    */
   function initRateTierModalInputs() {
     const modal = document.getElementById('rateTierManagerModal');
     if (!modal) return;
 
     const inputs = modal.querySelectorAll('input.rate-tier-price-input');
-    const resetters = [];
+    const controllers = [];
 
     inputs.forEach((input) => {
-      const form = input.closest('form');
-      const submitBtn = form?.querySelector('button[type="submit"]');
-      const feedbackEl = form?.closest('td')?.querySelector('.rate-tier-input-feedback');
+      const row = input.closest('tr');
+      const updateCell = input.closest('.rate-tier-update-cell') || input.closest('td');
+      const feedbackEl = updateCell?.querySelector('.rate-tier-input-feedback');
+      const tierCode = (input.dataset.tierCode || row?.dataset.tierCode || '').trim().toUpperCase();
+      const tierName = (input.dataset.tierName || row?.querySelector('.tier-color-cell')?.textContent || tierCode).trim();
       const originalPrice = normalizePrice(input.dataset.originalPrice) ?? normalizePrice(input.value) ?? '';
+      const affectedCount = Number(input.dataset.affectedCount || 0);
 
       let lastAcceptedValue = input.value;
       let isOverwriteMode = false;
@@ -485,24 +508,69 @@
 
       const setValidity = (isValid, message = '') => {
         input.classList.toggle('is-invalid', !isValid);
-        if (submitBtn) {
-          submitBtn.disabled = !isValid;
+        if (updateCell) {
+          updateCell.classList.toggle('has-error', !isValid);
         }
         if (feedbackEl) {
           feedbackEl.textContent = isValid ? '' : message;
           feedbackEl.hidden = isValid;
         }
+        if (isValid && modal.querySelector('.rate-tier-price-input.is-invalid') === null) {
+          hideRateTierModalError();
+        }
+        window.DraftStateManager?.syncToolbarState();
       };
 
-      const resetInput = () => {
-        input.value = originalPrice;
-        lastAcceptedValue = originalPrice;
-        hasDecimalPoint = originalPrice.includes('.');
+      const commitTierInput = () => {
+        const check = validateTierPriceInput(input.value, input.validity?.badInput);
+        if (!check.valid) {
+          setValidity(false, check.reason);
+          return { valid: false, reason: check.reason, tierCode, tierName, input };
+        }
+
+        input.value = check.normalized;
+        lastAcceptedValue = check.normalized;
+        hasDecimalPoint = true;
+        setValidity(true);
+
+        window.DraftStateManager?.stageTierChange({
+          tierCode,
+          displayName: tierName,
+          originalValue: originalPrice,
+          newValue: check.normalized,
+          affectedCount,
+          inputElement: input
+        });
+
+        return { valid: true, normalized: check.normalized, tierCode, tierName, input };
+      };
+
+      const revertOrResetTierInput = () => {
+        const reverted = window.DraftStateManager?.revertTier(tierCode);
+        if (!reverted) {
+          input.value = originalPrice;
+        }
+        lastAcceptedValue = normalizePrice(input.value) ?? originalPrice;
+        hasDecimalPoint = lastAcceptedValue.includes('.');
         isOverwriteMode = false;
         setValidity(true);
       };
 
-      resetters.push(resetInput);
+      const sanitizeInvalidOnModalClose = () => {
+        if (!input.classList.contains('is-invalid')) return;
+
+        const existingDraft = window.DraftStateManager?.getPendingTierChanges?.()
+          .find((entry) => entry.tierCode === tierCode);
+        const fallbackValue = existingDraft ? existingDraft.newValue : originalPrice;
+
+        input.value = fallbackValue;
+        lastAcceptedValue = fallbackValue;
+        hasDecimalPoint = fallbackValue.includes('.');
+        isOverwriteMode = false;
+        setValidity(true);
+      };
+
+      controllers.push({ commitTierInput, sanitizeInvalidOnModalClose });
 
       input.addEventListener('focus', () => {
         isOverwriteMode = true;
@@ -527,8 +595,14 @@
         if (event.key === 'Escape') {
           event.preventDefault();
           event.stopPropagation();
-          resetInput();
+          revertOrResetTierInput();
           input.blur();
+          return;
+        }
+
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          commitTierInput();
           return;
         }
 
@@ -598,10 +672,10 @@
         const check = validateTierPriceInput(cleaned, false);
 
         if (check.valid) {
-          input.value = cleaned;
-          lastAcceptedValue = cleaned;
-          hasDecimalPoint = cleaned.includes('.');
-          setValidity(true);
+          input.value = check.normalized;
+          lastAcceptedValue = check.normalized;
+          hasDecimalPoint = true;
+          commitTierInput();
         } else {
           setValidity(false, check.reason);
         }
@@ -635,33 +709,37 @@
       });
 
       input.addEventListener('blur', () => {
-        const check = validateTierPriceInput(input.value, input.validity?.badInput);
-        if (check.valid) {
-          input.value = check.normalized;
-          lastAcceptedValue = check.normalized;
-          hasDecimalPoint = true;
-          setValidity(true);
-        } else {
-          setValidity(false, check.reason);
-        }
+        commitTierInput();
       });
-
-      if (form) {
-        form.addEventListener('submit', (event) => {
-          const check = validateTierPriceInput(input.value, input.validity?.badInput);
-          if (!check.valid) {
-            event.preventDefault();
-            setValidity(false, check.reason);
-            input.focus();
-            return;
-          }
-          input.value = check.normalized;
-        });
-      }
     });
 
+    const applyBtn = document.getElementById('applyRateTierDraftsBtn');
+    if (applyBtn) {
+      applyBtn.addEventListener('click', () => {
+        const results = controllers.map((ctrl) => ctrl.commitTierInput());
+        const invalidResults = results.filter((res) => !res.valid);
+
+        if (invalidResults.length > 0) {
+          const firstInvalid = invalidResults[0];
+          const extraSuffix = invalidResults.length > 1
+            ? ` (${invalidResults.length} rate tiers have invalid entries.)`
+            : '';
+          showRateTierModalError(
+            `Invalid Rate (${firstInvalid.tierName}): ${firstInvalid.reason}${extraSuffix}`
+          );
+          modal.querySelector('.modal-body')?.scrollTo({ top: 0, behavior: 'smooth' });
+          firstInvalid.input.focus();
+          return;
+        }
+
+        hideRateTierModalError();
+        window.bootstrap?.Modal.getOrCreateInstance(modal)?.hide();
+      });
+    }
+
     modal.addEventListener('hidden.bs.modal', () => {
-      resetters.forEach((reset) => reset());
+      controllers.forEach((ctrl) => ctrl.sanitizeInvalidOnModalClose());
+      hideRateTierModalError();
     });
   }
 

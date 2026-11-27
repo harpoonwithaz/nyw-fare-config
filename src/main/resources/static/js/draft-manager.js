@@ -1,11 +1,12 @@
 /**
- * Visual Draft State Engine & Cell Revert Controls
+ * Visual Draft State Engine & Cell/Tier Revert Controls
  */
 (() => {
   'use strict';
 
   const FEEDBACK_TIMER = 6000;
   const draftMap = new Map();
+  const tierDraftMap = new Map();
   let hoveredDraftCell = null;
   let bypassUnloadGuard = false;
 
@@ -16,6 +17,10 @@
 
   function formatCurrency(normalizedValue) {
     return `$${normalizedValue}`;
+  }
+
+  function normalizeTierCode(tierCode) {
+    return String(tierCode ?? '').trim().toUpperCase();
   }
 
   function buildCellKey(rowKey, colKey) {
@@ -70,6 +75,35 @@
       }
     }
     return null;
+  }
+
+  function findTierInputElement(tierCode) {
+    if (typeof document === 'undefined') return null;
+    const normalized = normalizeTierCode(tierCode);
+    if (!normalized) return null;
+
+    const inputs = document.querySelectorAll('.rate-tier-price-input');
+    for (const input of inputs) {
+      const row = input.closest('tr');
+      const candidateCode = normalizeTierCode(
+        input.dataset.tierCode
+        || row?.dataset.tierCode
+        || row?.querySelector('input[name="tierCode"]')?.value
+      );
+      if (candidateCode === normalized) {
+        return input;
+      }
+    }
+    return null;
+  }
+
+  function findTierMatrixCells(tierCode) {
+    if (typeof document === 'undefined') return [];
+    const normalized = normalizeTierCode(tierCode);
+    if (!normalized) return [];
+
+    return Array.from(document.querySelectorAll('td.fare-cell-container[data-tier-code]'))
+      .filter((cell) => normalizeTierCode(cell.dataset.tierCode) === normalized);
   }
 
   function applyDraftVisuals(cell, entry) {
@@ -128,12 +162,116 @@
     }
   }
 
+  function applyTierDraftVisuals(entry, inputElement = null) {
+    const input = inputElement || findTierInputElement(entry.tierCode);
+    if (input) {
+      input.value = entry.newValue;
+      input.dataset.value = entry.newValue;
+      input.classList.remove('is-invalid');
+
+      const row = input.closest('tr');
+      const updateCell = input.closest('td');
+      if (row) {
+        row.classList.add('tier-row-draft');
+      }
+      if (updateCell) {
+        updateCell.classList.add('table-warning', 'cell-draft');
+        updateCell.classList.remove('has-error');
+      }
+
+      const container = input.closest('.input-group') || updateCell;
+      if (container) {
+        let revertBtn = container.querySelector('.rate-tier-revert-btn');
+        if (!revertBtn) {
+          revertBtn = document.createElement('button');
+          revertBtn.type = 'button';
+          revertBtn.className = 'btn btn-outline-secondary btn-sm rate-tier-revert-btn';
+          revertBtn.innerHTML = '<i class="bi bi-arrow-counterclockwise"></i>';
+
+          revertBtn.addEventListener('mousedown', (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+          });
+
+          revertBtn.addEventListener('click', (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            revertTier(entry.tierCode);
+          });
+
+          container.appendChild(revertBtn);
+        }
+
+        revertBtn.title = `Revert to ${formatCurrency(entry.originalValue)}`;
+        revertBtn.setAttribute('aria-label', `Revert ${entry.displayName} to ${formatCurrency(entry.originalValue)}`);
+      }
+    }
+
+    findTierMatrixCells(entry.tierCode).forEach((cell) => {
+      cell.dataset.value = entry.newValue;
+      cell.classList.add('table-warning', 'cell-draft');
+
+      const valueSpan = cell.querySelector('.fare-cell-value');
+      if (valueSpan) {
+        valueSpan.textContent = formatCurrency(entry.newValue);
+      }
+    });
+  }
+
+  function restoreTierBaselineDOM(tierCode, originalValue, inputElement = null) {
+    const input = inputElement || findTierInputElement(tierCode);
+    if (input) {
+      input.value = originalValue;
+      input.dataset.value = originalValue;
+      input.classList.remove('is-invalid');
+
+      const row = input.closest('tr');
+      const updateCell = input.closest('td');
+      const feedbackEl = updateCell?.querySelector('.rate-tier-input-feedback');
+      const revertBtn = updateCell?.querySelector('.rate-tier-revert-btn');
+
+      if (feedbackEl) {
+        feedbackEl.textContent = '';
+        feedbackEl.hidden = true;
+      }
+      if (revertBtn) {
+        revertBtn.remove();
+      }
+      if (updateCell) {
+        updateCell.classList.remove('table-warning', 'cell-draft', 'has-error');
+      }
+      if (row) {
+        row.classList.remove('tier-row-draft');
+      }
+
+      if (document.querySelector('.rate-tier-price-input.is-invalid') === null) {
+        const modalFeedback = document.getElementById('rateTierModalFeedback');
+        if (modalFeedback) {
+          modalFeedback.hidden = true;
+        }
+      }
+    }
+
+    findTierMatrixCells(tierCode).forEach((cell) => {
+      const baselinePrice = normalizePrice(cell.dataset.originalPrice) || originalValue;
+      cell.dataset.value = baselinePrice;
+      cell.classList.remove('table-warning', 'cell-draft', 'has-error', 'is-editing');
+
+      const valueSpan = cell.querySelector('.fare-cell-value');
+      if (valueSpan) {
+        valueSpan.textContent = formatCurrency(baselinePrice);
+      }
+    });
+  }
+
   function syncToolbarState() {
     if (typeof document === 'undefined') return;
 
-    const count = draftMap.size;
+    const count = getDraftCount();
     const hasDrafts = count > 0;
-    const hasInvalidInput = document.querySelector('.fare-inline-input.is-invalid') !== null;
+    const hasInvalidGridInput = document.querySelector('.fare-inline-input.is-invalid') !== null;
+    const hasInvalidTierInput = document.querySelector('.rate-tier-price-input.is-invalid') !== null;
+    const hasInvalidInput = hasInvalidGridInput || hasInvalidTierInput;
 
     const counterBadge = document.getElementById('changesCounter');
     const discardBtn = document.getElementById('discardDraftsBtn');
@@ -147,6 +285,11 @@
     }
     if (saveBtn) {
       saveBtn.disabled = !hasDrafts || hasInvalidInput;
+    }
+
+    const modalCounterBadge = document.getElementById('modalChangesCounter');
+    if (modalCounterBadge) {
+      modalCounterBadge.textContent = String(count);
     }
   }
 
@@ -193,7 +336,66 @@
   }
 
   /**
-   * Reverts a single drafted cell back to its baseline price.
+   * Stages a rate tier price update in Zonal mode, or removes the draft if edited back to originalValue.
+   */
+  function stageTierChange({
+    tierCode,
+    displayName,
+    originalValue,
+    newValue,
+    affectedCount,
+    inputElement = null
+  } = {}) {
+    const normalizedTierCode = normalizeTierCode(tierCode);
+    if (!normalizedTierCode) return false;
+
+    const normalizedOriginal = normalizePrice(originalValue);
+    const normalizedNew = normalizePrice(newValue);
+    if (normalizedOriginal === null || normalizedNew === null) return false;
+
+    const input = inputElement || findTierInputElement(normalizedTierCode);
+
+    // False-mutation guard: if value matches baseline, remove from tier drafts
+    if (normalizedOriginal === normalizedNew) {
+      if (tierDraftMap.has(normalizedTierCode)) {
+        tierDraftMap.delete(normalizedTierCode);
+        restoreTierBaselineDOM(normalizedTierCode, normalizedOriginal, input);
+        syncToolbarState();
+      }
+      return false;
+    }
+
+    const { tenant, origin: product } = getTableContext();
+    const row = input?.closest('tr');
+    const resolvedDisplayName = String(
+      displayName
+      || input?.dataset.tierName
+      || row?.querySelector('.tier-color-cell')?.textContent?.trim()
+      || normalizedTierCode
+    );
+    const parsedAffectedCount = Number(affectedCount ?? input?.dataset.affectedCount);
+    const resolvedAffectedCount = Number.isFinite(parsedAffectedCount)
+      ? parsedAffectedCount
+      : findTierMatrixCells(normalizedTierCode).length;
+
+    const entry = {
+      tierCode: normalizedTierCode,
+      displayName: resolvedDisplayName,
+      tenant,
+      product,
+      affectedCount: resolvedAffectedCount,
+      originalValue: normalizedOriginal,
+      newValue: normalizedNew
+    };
+
+    tierDraftMap.set(normalizedTierCode, entry);
+    applyTierDraftVisuals(entry, input);
+    syncToolbarState();
+    return true;
+  }
+
+  /**
+   * Reverts a single drafted O-D cell back to its baseline price.
    * Accepts either (rowKey, colKey) or "rowKey::colKey".
    */
   function revertCell(keyOrRow, colKey) {
@@ -214,10 +416,24 @@
   }
 
   /**
-   * Discards all pending drafts on the current grid and restores baseline DOM values.
+   * Reverts a single drafted Zonal rate tier back to its baseline price.
+   */
+  function revertTier(tierCode) {
+    const normalizedTierCode = normalizeTierCode(tierCode);
+    const entry = tierDraftMap.get(normalizedTierCode);
+    if (!entry) return false;
+
+    restoreTierBaselineDOM(normalizedTierCode, entry.originalValue);
+    tierDraftMap.delete(normalizedTierCode);
+    syncToolbarState();
+    return true;
+  }
+
+  /**
+   * Discards all pending O-D and Zonal tier drafts and restores baseline DOM values.
    */
   function discardAll() {
-    if (draftMap.size === 0) {
+    if (getDraftCount() === 0) {
       showFeedback('No Changes to Discard: There are currently no pending edits on the grid.', 'info');
       return false;
     }
@@ -227,8 +443,13 @@
       restoreCellBaselineDOM(cell, entry.originalValue);
     });
 
+    tierDraftMap.forEach((entry) => {
+      restoreTierBaselineDOM(entry.tierCode, entry.originalValue);
+    });
+
     hoveredDraftCell = null;
     draftMap.clear();
+    tierDraftMap.clear();
     syncToolbarState();
     showFeedback('Drafts Discarded: All pending rate edits have been reverted to baseline.', 'info');
     return true;
@@ -238,12 +459,20 @@
     return Array.from(draftMap.values()).map(({ rowKey, colKey, ...publicEntry }) => publicEntry);
   }
 
+  function getPendingTierChanges() {
+    return Array.from(tierDraftMap.values()).map((entry) => ({ ...entry }));
+  }
+
+  function getTierDraftCount() {
+    return tierDraftMap.size;
+  }
+
   function getDraftCount() {
-    return draftMap.size;
+    return draftMap.size + tierDraftMap.size;
   }
 
   function isDirty() {
-    return draftMap.size > 0;
+    return getDraftCount() > 0;
   }
 
   /**
@@ -320,9 +549,13 @@
       stageChange({ rowKey, colKey, originalValue, newValue }),
     revertCell,
     revertChange: revertCell,
+    stageTierChange,
+    revertTier,
     discardAll,
     getPendingChanges,
     getDrafts: getPendingChanges,
+    getPendingTierChanges,
+    getTierDraftCount,
     getDraftCount,
     isDirty,
     syncToolbarState

@@ -210,3 +210,33 @@
   background-color: #fff8f8;
   box-shadow: 0 0 0 0.2rem rgba(220, 53, 69, 0.2);
 }
+
+/* Client-side draft & revert states inside Manage Rate Tiers modal */
+.rate-tier-table td.rate-tier-update-cell.cell-draft {
+  --bs-table-bg: #fffbeb;
+  background-color: #fffbeb;
+}
+
+.rate-tier-table td.rate-tier-update-cell.has-error {
+  --bs-table-bg: #fff5f5;
+  background-color: #fff5f5;
+}
+
+.rate-tier-input-feedback {
+  text-align: right;
+  max-width: 240px;
+}
+
+.rate-tier-revert-btn {
+  color: #92400e;
+  border-color: #ced4da;
+  background-color: #ffffff;
+  transition: color 0.15s ease-in-out, border-color 0.15s ease-in-out, background-color 0.15s ease-in-out;
+}
+
+.rate-tier-revert-btn:hover,
+.rate-tier-revert-btn:focus-visible {
+  color: #dc3545;
+  border-color: #dc3545;
+  background-color: #fff5f5;
+}
