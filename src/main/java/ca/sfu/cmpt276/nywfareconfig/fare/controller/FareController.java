@@ -2,7 +2,6 @@ package ca.sfu.cmpt276.nywfareconfig.fare.controller;
 
 import java.util.Locale;
 import java.util.Map;
-import java.util.List;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -85,8 +84,20 @@ public class FareController {
             String activePricingDate = tenantContext.getSelectedDate();
             if (activeFilter != null && !activeFilter.isBlank()) {
                 try {
-                    model.addAttribute("gridView",
-                            fareService.buildGrid(currentTenant, activeFilter, activePricingDate));
+                    if (currentTenant.getGridMode() == GridMode.ZONAL) {
+                        ZonalPageView zonalPage = fareService.loadZonalPageView(
+                                currentTenant, activeFilter, activePricingDate);
+                        model.addAttribute("gridView", zonalPage.gridView());
+                        model.addAttribute("stationZoneMappings", zonalPage.stationZoneMappings());
+                        model.addAttribute("stationZoneGroups", zonalPage.stationZoneGroups());
+                        if (zonalPage.stationZoneMappingErrorMessage() != null) {
+                            model.addAttribute("stationZoneMappingErrorMessage",
+                                    zonalPage.stationZoneMappingErrorMessage());
+                        }
+                    } else {
+                        model.addAttribute("gridView",
+                                fareService.buildGrid(currentTenant, activeFilter, activePricingDate));
+                    }
                 } catch (CaracalApiException ex) {
                     log.warn("Unable to build grid from Caracal API: {}", ex.getMessage(), ex);
                     model.addAttribute("caracalGridErrorMessage", ex.getMessage());
@@ -96,20 +107,6 @@ public class FareController {
                     tenantContext.setSelectedDate(null);
                     model.addAttribute("caracalGridErrorMessage", ex.getMessage());
                     return "fare/fare";
-                }
-            }
-
-            if (currentTenant.getGridMode() == GridMode.ZONAL
-                    && activeFilter != null && !activeFilter.isBlank()) {
-                try {
-                    List<StationZoneMappingView> mappings =
-                            fareService.getStationZoneMappings(currentTenant.getCode());
-                    model.addAttribute("stationZoneMappings", mappings);
-                    model.addAttribute("stationZoneGroups",
-                            fareService.groupStationZoneMappings(currentTenant.getCode(), mappings));
-                } catch (CaracalApiException ex) {
-                    log.warn("Unable to load station zone mappings from Caracal API: {}", ex.getMessage(), ex);
-                    model.addAttribute("stationZoneMappingErrorMessage", ex.getMessage());
                 }
             }
         }

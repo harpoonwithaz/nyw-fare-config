@@ -23,10 +23,10 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
-import ca.sfu.cmpt276.nywfareconfig.caracal.exception.CaracalApiException;
 import ca.sfu.cmpt276.nywfareconfig.fare.dto.CatalogOption;
 import ca.sfu.cmpt276.nywfareconfig.fare.dto.FareGrid;
 import ca.sfu.cmpt276.nywfareconfig.fare.dto.StationZoneMappingView;
+import ca.sfu.cmpt276.nywfareconfig.fare.dto.ZonalPageView;
 import ca.sfu.cmpt276.nywfareconfig.fare.model.GridMode;
 import ca.sfu.cmpt276.nywfareconfig.fare.service.FareDraftService;
 import ca.sfu.cmpt276.nywfareconfig.fare.service.FareService;
@@ -65,12 +65,11 @@ class FareControllerStationZoneMappingTests {
         Map<CatalogOption, List<StationZoneMappingView>> groups = new LinkedHashMap<>();
         groups.put(new CatalogOption("A", "Zone A"), List.of(mappings.get(0)));
         groups.put(new CatalogOption("H", "Zone H"), List.of(mappings.get(1)));
+        ZonalPageView zonalPage = new ZonalPageView(mockGrid, mappings, groups);
 
         when(fareService.getSecondaryFilterOptions("METRA", GridMode.ZONAL))
                 .thenReturn(List.of(new CatalogOption("ONEWAY", "One-Way")));
-        when(fareService.buildGrid(zonalTenant, "ONEWAY", null)).thenReturn(mockGrid);
-        when(fareService.getStationZoneMappings("METRA")).thenReturn(mappings);
-        when(fareService.groupStationZoneMappings("METRA", mappings)).thenReturn(groups);
+        when(fareService.loadZonalPageView(zonalTenant, "ONEWAY", null)).thenReturn(zonalPage);
 
         mockMvc.perform(get("/fares").param("secondaryFilter", "oneway"))
                 .andExpect(status().isOk())
@@ -79,6 +78,8 @@ class FareControllerStationZoneMappingTests {
                 .andExpect(model().attribute("stationZoneMappings", mappings))
                 .andExpect(model().attribute("stationZoneGroups", groups))
                 .andExpect(model().attributeDoesNotExist("stationZoneMappingErrorMessage"));
+
+        verify(fareService, never()).buildGrid(any(), any(), any());
     }
 
     @Test
@@ -89,8 +90,13 @@ class FareControllerStationZoneMappingTests {
         mockMvc.perform(get("/fares"))
                 .andExpect(status().isOk())
                 .andExpect(view().name("fare/fare"))
-                .andExpect(model().attributeDoesNotExist("stationZoneMappings", "stationZoneGroups"));
+                .andExpect(model().attributeDoesNotExist(
+                        "gridView",
+                        "stationZoneMappings",
+                        "stationZoneGroups",
+                        "stationZoneMappingErrorMessage"));
 
+        verify(fareService, never()).loadZonalPageView(any(), any(), any());
         verify(fareService, never()).getStationZoneMappings(anyString());
         verify(fareService, never()).groupStationZoneMappings(anyString(), any());
     }
@@ -109,8 +115,12 @@ class FareControllerStationZoneMappingTests {
                 .andExpect(status().isOk())
                 .andExpect(view().name("fare/fare"))
                 .andExpect(model().attribute("gridView", mockGrid))
-                .andExpect(model().attributeDoesNotExist("stationZoneMappings", "stationZoneGroups"));
+                .andExpect(model().attributeDoesNotExist(
+                        "stationZoneMappings",
+                        "stationZoneGroups",
+                        "stationZoneMappingErrorMessage"));
 
+        verify(fareService, never()).loadZonalPageView(any(), any(), any());
         verify(fareService, never()).getStationZoneMappings(anyString());
         verify(fareService, never()).groupStationZoneMappings(anyString(), any());
     }
@@ -119,18 +129,22 @@ class FareControllerStationZoneMappingTests {
     void getFaresKeepsGridIntactAndSetsDrawerErrorWhenStationMappingFetchFails() throws Exception {
         tenantContext.setSecondaryFilter("ONEWAY");
         FareGrid mockGrid = mock(FareGrid.class);
+        ZonalPageView zonalPageWithError = new ZonalPageView(
+                mockGrid,
+                List.of(),
+                Map.of(),
+                "Unable to load stations from Caracal.");
 
         when(fareService.getSecondaryFilterOptions("METRA", GridMode.ZONAL))
                 .thenReturn(List.of(new CatalogOption("ONEWAY", "One-Way")));
-        when(fareService.buildGrid(zonalTenant, "ONEWAY", null)).thenReturn(mockGrid);
-        when(fareService.getStationZoneMappings("METRA"))
-                .thenThrow(new CaracalApiException("Unable to load stations from Caracal."));
+        when(fareService.loadZonalPageView(zonalTenant, "ONEWAY", null)).thenReturn(zonalPageWithError);
 
         mockMvc.perform(get("/fares"))
                 .andExpect(status().isOk())
                 .andExpect(view().name("fare/fare"))
                 .andExpect(model().attribute("gridView", mockGrid))
                 .andExpect(model().attribute("stationZoneMappingErrorMessage", "Unable to load stations from Caracal."))
-                .andExpect(model().attributeDoesNotExist("stationZoneMappings", "stationZoneGroups"));
+                .andExpect(model().attribute("stationZoneMappings", List.of()))
+                .andExpect(model().attribute("stationZoneGroups", Map.of()));
     }
 }
