@@ -10,11 +10,10 @@ import ca.sfu.cmpt276.nywfareconfig.caracal.dto.CaracalCatalogDtos;
 import ca.sfu.cmpt276.nywfareconfig.caracal.dto.CaracalSimulationDtos;
 import ca.sfu.cmpt276.nywfareconfig.caracal.dto.CaracalZonalDtos;
 import ca.sfu.cmpt276.nywfareconfig.fare.dto.FareStatus;
-import ca.sfu.cmpt276.nywfareconfig.fare.model.DraftStatus;
 import ca.sfu.cmpt276.nywfareconfig.fare.model.FareDraft;
 import ca.sfu.cmpt276.nywfareconfig.fare.model.GridMode;
 import ca.sfu.cmpt276.nywfareconfig.fare.repository.FareDraftRepository;
-import ca.sfu.cmpt276.nywfareconfig.security.ActorService;
+import ca.sfu.cmpt276.nywfareconfig.security.service.ActorService;
 import ca.sfu.cmpt276.nywfareconfig.tenant.model.Tenant;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
@@ -22,33 +21,35 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.time.format.TextStyle;
 import java.util.*;
+import java.util.stream.Collectors;
 
 @Service
 public class AvailabilityService {
 
-    private static final String DEFAULT_FARE_CLASS = "FULL";
     private static final String DEFAULT_CHANNEL = "UNATTENDED";
-    private static final String NO_PRICE_RULE = "no pricerule matched the resolved dimension context";
-    private static final String NOT_SOLD = "not sold";
-    private static final String CONDITION = "no rate assignment's condition matches the requested moment or channel";
+    private static final String DEFAULT_FARE_CLASS = "FULL";
 
-    public record StationOption(String code, String name, String kind) {}
+    public record StationOption(String code, String name) {}
 
     private final AvailabilityRuleRepository availabilityRuleRepository;
     private final FareDraftRepository fareDraftRepository;
     private final CaracalApiClient caracalApiClient;
     private final ActorService actorService;
 
-    public AvailabilityService(
-            AvailabilityRuleRepository availabilityRuleRepository,
-            FareDraftRepository fareDraftRepository,
-            CaracalApiClient caracalApiClient,
-            ActorService actorService) {
+    public AvailabilityService(AvailabilityRuleRepository availabilityRuleRepository,
+                               FareDraftRepository fareDraftRepository,
+                               CaracalApiClient caracalApiClient,
+                               ActorService actorService) {
         this.availabilityRuleRepository = availabilityRuleRepository;
         this.fareDraftRepository = fareDraftRepository;
         this.caracalApiClient = caracalApiClient;
@@ -56,359 +57,352 @@ public class AvailabilityService {
     }
 
     public List<StationOption> getStationsForTenant(String tenantCode) {
-        if (tenantCode == null || tenantCode.isBlank()) {
-            return List.of();
-        }
         String normalizedTenant = normalizeCode(tenantCode);
         List<CaracalCatalogDtos.SiteSummary> sites = caracalApiClient.fetchSites(normalizedTenant);
         if (sites == null || sites.isEmpty()) {
             return List.of();
         }
         return sites.stream()
-                .filter(s -> s.siteCode() != null && !s.siteCode().isBlank())
-                .sorted(Comparator.comparing(s -> s.name() != null ? s.name() : s.siteCode()))
+                .filter(s -> s != null && s.siteCode() != null && !s.siteCode().isBlank())
                 .map(s -> new StationOption(
                         normalizeCode(s.siteCode()),
-                        (s.name() != null && !s.name().isBlank()) ? s.name().trim() : normalizeCode(s.siteCode()),
-                        "STATION"))
+                        (s.name() == null || s.name().isBlank()) ? normalizeCode(s.siteCode()) : s.name().trim()))
                 .toList();
     }
 
-    /**
-     * Returns only destination stations that have at least one active route/price rule
-     * from the given origin terminal in Caracal (filters out disconnected pairs).
-     */
-    public List<StationOption> getConnectedDestinations(
-            String tenantCode,
-            String originSiteCode,
-            List<StationOption> allStations) {
-
-        if (allStations == null || allStations.isEmpty() || originSiteCode == null || originSiteCode.isBlank()) {
-            return List.of();
-        }
-
+    public List<StationOption> getConnectedDestinations(String tenantCode,
+                                                        String originSiteCode,
+                                                        List<StationOption> allStations,
+                                                        LocalDate targetDate) {
         String normalizedTenant = normalizeCode(tenantCode);
         String normalizedOrigin = normalizeCode(originSiteCode);
 
-        Optional<List<CaracalCatalogDtos.RateAssignmentSummary>> rateTableOpt =
-                caracalApiClient.fetchRateTable(
-                        new CaracalCatalogDtos.RateTableGetRequest(normalizedTenant, "RT-" + normalizedOrigin));
+        List<CaracalCatalogDtos.ProductSummary> products = caracalApiClient.fetchProducts(normalizedTenant);
+        List<String> activeProducts = (products == null ? List.<CaracalCatalogDtos.ProductSummary>of() : products)
+                .stream()
+                .filter(p -> p != null && p.active() && p.code() != null && !p.code().isBlank())
+                .map(p -> normalizeCode(p.code()))
+                .toList();
 
-        Set<String> soldAtOrigin = new LinkedHashSet<>();
-        if (rateTableOpt != null && rateTableOpt.isPresent()) {
-            for (CaracalCatalogDtos.RateAssignmentSummary assignment : rateTableOpt.get()) {
-                if (assignment.productCode() != null
-                        && !assignment.productCode().isBlank()
-                        && "VALUE".equalsIgnoreCase(assignment.cellType())) {
-                    soldAtOrigin.add(normalizeCode(assignment.productCode()));
-                }
-            }
-        }
-
-        if (soldAtOrigin.isEmpty()) {
+        if (activeProducts.isEmpty()) {
             return List.of();
         }
 
+        Optional<List<CaracalCatalogDtos.RateAssignmentSummary>> rateTableOpt =
+                caracalApiClient.fetchRateTable(new CaracalCatalogDtos.RateTableGetRequest(normalizedTenant, "RT-" + normalizedOrigin));
+
+        Set<String> sellableProducts = new LinkedHashSet<>();
+        if (rateTableOpt.isPresent()) {
+            for (CaracalCatalogDtos.RateAssignmentSummary entry : rateTableOpt.get()) {
+                if (entry != null && entry.productCode() != null && "VALUE".equalsIgnoreCase(entry.cellType())) {
+                    sellableProducts.add(normalizeCode(entry.productCode()));
+                }
+            }
+        }
+        if (sellableProducts.isEmpty()) {
+            sellableProducts.addAll(activeProducts);
+        }
+
+        List<CaracalCatalogDtos.SiteSummary> sites = caracalApiClient.fetchSites(normalizedTenant);
+        ZoneId originZone = findSiteZoneId(sites, normalizedOrigin);
+        String formattedAt = formatPricingTimestamp(targetDate, originZone);
+
         List<StationOption> connected = new ArrayList<>();
         for (StationOption candidate : allStations) {
-            if (candidate.code().equalsIgnoreCase(normalizedOrigin)) {
+            if (candidate == null || normalizedOrigin.equals(candidate.code())) {
                 continue;
             }
-            boolean hasConnection = false;
-            for (String productCode : soldAtOrigin) {
+            boolean hasRoute = false;
+            for (String productCode : sellableProducts) {
                 CaracalSimulationDtos.PriceSimulationResult sim = caracalApiClient.simulatePrice(
                         new CaracalSimulationDtos.PriceSimulateRequest(
                                 normalizedTenant,
                                 productCode,
                                 normalizedOrigin,
-                                Map.of("DEST", candidate.code()),
-                                null));
-                if (!"NA".equals(classifyStatus(sim))) {
-                    hasConnection = true;
+                                Map.of("ORIGIN", normalizedOrigin, "DEST", candidate.code()),
+                                formattedAt,
+                                DEFAULT_CHANNEL));
+                if (isServedSimulationResult(sim)) {
+                    hasRoute = true;
                     break;
                 }
             }
-            if (hasConnection) {
+            if (hasRoute) {
                 connected.add(candidate);
             }
         }
         return connected;
     }
 
-    public ProductAvailabilityView getProductAvailability(Tenant tenant, String siteCode, String routeCode) {
-        return getProductAvailability(tenant, siteCode, routeCode, LocalDate.now());
+    private boolean isServedSimulationResult(CaracalSimulationDtos.PriceSimulationResult sim) {
+        if (sim == null) {
+            return false;
+        }
+        if (sim.response() != null && sim.response().pricing() != null && sim.response().pricing().total() != null) {
+            return true;
+        }
+        String err = sim.errorMessage() != null ? sim.errorMessage().toLowerCase(Locale.ROOT) : "";
+        return err.contains("not_sold") || err.contains("condition");
     }
 
-    public ProductAvailabilityView getProductAvailability(
-            Tenant tenant,
-            String siteCode,
-            String routeCode,
-            LocalDate effectiveDate) {
-
+    @Transactional(readOnly = true)
+    public ProductAvailabilityView getProductAvailability(Tenant tenant,
+                                                          String siteCode,
+                                                          String routeCode,
+                                                          LocalDate targetDate) {
         String normalizedTenant = normalizeCode(tenant.getCode());
         String normalizedSite = normalizeCode(siteCode);
         String normalizedRoute = normalizeRouteCode(routeCode);
-        LocalDate targetDate = effectiveDate != null ? effectiveDate : LocalDate.now();
+        LocalDate effectiveDate = targetDate != null ? targetDate : LocalDate.now();
 
-        List<CaracalCatalogDtos.ProductSummary> liveProducts = caracalApiClient.fetchProducts(normalizedTenant);
-        LinkedHashSet<String> orderedProducts = new LinkedHashSet<>();
+        List<CaracalCatalogDtos.ProductSummary> catalogProducts = caracalApiClient.fetchProducts(normalizedTenant);
+        List<String> rawProductCodes = new ArrayList<>();
         Map<String, String> productNames = new LinkedHashMap<>();
-        Map<String, Boolean> toggles = new LinkedHashMap<>();
-        Map<String, Boolean> phasedOut = new LinkedHashMap<>();
-        Map<String, String> caracalStatuses = new LinkedHashMap<>();
-        Map<String, Boolean> savedInDb = new LinkedHashMap<>();
-        Map<String, TemporalCondition> conditions = new LinkedHashMap<>();
 
-        if (liveProducts != null) {
-            for (CaracalCatalogDtos.ProductSummary p : liveProducts) {
-                if (p.code() == null || p.code().isBlank() || !p.isActive()) {
+        if (catalogProducts != null) {
+            for (CaracalCatalogDtos.ProductSummary prod : catalogProducts) {
+                if (prod == null || !prod.active() || prod.code() == null || prod.code().isBlank()) {
                     continue;
                 }
-                String code = normalizeCode(p.code());
-                orderedProducts.add(code);
-                productNames.put(code, (p.name() != null && !p.name().isBlank()) ? p.name().trim() : code);
-                toggles.put(code, false);
-                caracalStatuses.put(code, "NOT_SOLD");
+                String code = normalizeCode(prod.code());
+                rawProductCodes.add(code);
+                productNames.put(code, (prod.name() == null || prod.name().isBlank()) ? code : prod.name().trim());
             }
         }
 
-        if (tenant.getGridMode() == GridMode.ZONAL) {
-            populateZonalAvailability(normalizedTenant, normalizedSite, orderedProducts, toggles, caracalStatuses);
-        } else {
-            populateOdAvailability(normalizedTenant, normalizedSite, normalizedRoute, orderedProducts, toggles, caracalStatuses);
+        Map<String, Boolean> baselineAvailable = new LinkedHashMap<>();
+        Map<String, String> statusReasons = new LinkedHashMap<>();
+        for (String prod : rawProductCodes) {
+            baselineAvailable.put(prod, false);
+            statusReasons.put(prod, "NOT_SOLD");
         }
 
-        // Overlay pending Fare Grid drafts (so FareGrid <-> Availability statuses stay synchronized)
-        if (fareDraftRepository != null) {
-            List<FareDraft> fareDrafts = fareDraftRepository.findByTenantCodeAndDraftStatus(
-                    normalizedTenant, DraftStatus.PENDING);
-            String destSite = extractDestCode(normalizedRoute);
-            for (FareDraft fd : fareDrafts) {
-                if (fd.getGridMode() == GridMode.OD && normalizedSite.equalsIgnoreCase(fd.getOriginIdentifier())) {
-                    if (AvailabilityRule.ALL_ROUTES.equals(normalizedRoute)
-                            || (destSite != null && destSite.equalsIgnoreCase(fd.getDestIdentifier()))) {
-                        String code = normalizeCode(fd.getProductCode());
-                        if (orderedProducts.contains(code)) {
-                            boolean active = fd.getTargetStatus() == FareStatus.ACTIVE;
-                            toggles.put(code, active);
-                            caracalStatuses.put(code, active ? "SELLABLE" : fd.getTargetStatus().name());
-                        }
+        List<CaracalCatalogDtos.SiteSummary> sites = caracalApiClient.fetchSites(normalizedTenant);
+        if (tenant.getGridMode() == GridMode.ZONAL) {
+            ZoneId tenantZone = findTenantZoneId(sites);
+            String formattedAt = formatPricingTimestamp(effectiveDate, tenantZone);
+            populateZonalAvailability(normalizedTenant, normalizedSite, rawProductCodes, formattedAt, baselineAvailable, statusReasons);
+        } else {
+            ZoneId originZone = findSiteZoneId(sites, normalizedSite);
+            String formattedAt = formatPricingTimestamp(effectiveDate, originZone);
+            populateOdAvailability(normalizedTenant, normalizedSite, normalizedRoute, rawProductCodes, formattedAt, baselineAvailable, statusReasons);
+        }
+
+        // Overlay pending FareDraft changes matching the selected scope (never let a single-dest draft overwrite ALL)
+        String selectedDest = extractDestinationFromRoute(normalizedRoute);
+        List<FareDraft> tenantFareDrafts = fareDraftRepository.findByTenantCode(normalizedTenant);
+        if (tenantFareDrafts != null) {
+            for (FareDraft fd : tenantFareDrafts) {
+                if (fd == null || fd.getStatus() != FareStatus.PENDING || fd.getProductCode() == null) {
+                    continue;
+                }
+                String prod = normalizeCode(fd.getProductCode());
+                if (!baselineAvailable.containsKey(prod)) {
+                    continue;
+                }
+                if (tenant.getGridMode() == GridMode.OD) {
+                    String draftOrigin = normalizeCode(fd.getOriginIdentifier());
+                    String draftDest = normalizeCode(fd.getDestIdentifier());
+                    if (!normalizedSite.equals(draftOrigin)) {
+                        continue;
+                    }
+                    // Only overlay single-destination FareDrafts when that specific destination is selected
+                    if (selectedDest == null || draftDest == null || !selectedDest.equals(draftDest)) {
+                        continue;
+                    }
+                }
+                if (fd.getTargetStatus() == FareStatus.ACTIVE) {
+                    baselineAvailable.put(prod, true);
+                    statusReasons.put(prod, "FARE_DRAFT_ACTIVE");
+                } else if (fd.getTargetStatus() == FareStatus.NOT_SOLD || fd.getTargetStatus() == FareStatus.NA) {
+                    baselineAvailable.put(prod, false);
+                    statusReasons.put(prod, "FARE_DRAFT_" + fd.getTargetStatus().name());
+                }
+            }
+        }
+
+        // Load PostgreSQL AvailabilityRules: terminal-wide (ALL) overlaid by route-specific rules
+        List<AvailabilityRule> siteRules = availabilityRuleRepository.findByTenantCodeAndSiteCode(normalizedTenant, normalizedSite);
+        Map<String, AvailabilityRule> effectiveRules = new LinkedHashMap<>();
+        for (AvailabilityRule rule : siteRules) {
+            if (AvailabilityRule.ALL_ROUTES.equals(normalizeRouteCode(rule.getRouteCode()))) {
+                effectiveRules.put(normalizeCode(rule.getProductCode()), rule);
+            }
+        }
+        if (!AvailabilityRule.ALL_ROUTES.equals(normalizedRoute)) {
+            for (AvailabilityRule rule : siteRules) {
+                if (normalizedRoute.equals(normalizeRouteCode(rule.getRouteCode()))) {
+                    effectiveRules.put(normalizeCode(rule.getProductCode()), rule);
+                }
+            }
+        }
+
+        Map<String, Boolean> effectiveAvailability = new LinkedHashMap<>();
+        Map<String, String> conditionSummaries = new LinkedHashMap<>();
+        Map<String, String> conditionTypes = new LinkedHashMap<>();
+        Map<String, String> conditionDays = new LinkedHashMap<>();
+        Map<String, String> conditionStartTimes = new LinkedHashMap<>();
+        Map<String, String> conditionEndTimes = new LinkedHashMap<>();
+        Map<String, String> conditionStartDates = new LinkedHashMap<>();
+        Map<String, String> conditionEndDates = new LinkedHashMap<>();
+        Set<String> pendingDraftProducts = new LinkedHashSet<>();
+        Set<String> phasedOutProducts = new LinkedHashSet<>();
+        Set<String> closedOnDateProducts = new LinkedHashSet<>();
+
+        for (String prod : rawProductCodes) {
+            AvailabilityRule rule = effectiveRules.get(prod);
+            boolean isAvail = baselineAvailable.getOrDefault(prod, false);
+
+            if (rule != null) {
+                if (rule.isPendingPublish()) {
+                    pendingDraftProducts.add(prod);
+                }
+                if (rule.isPhasedOut()) {
+                    phasedOutProducts.add(prod);
+                    isAvail = false;
+                    statusReasons.put(prod, "PHASED_OUT");
+                } else {
+                    isAvail = rule.isAvailable();
+                    statusReasons.put(prod, isAvail ? "AVAILABLE" : "UNAVAILABLE");
+                }
+
+                TemporalCondition cond = rule.getTemporalCondition();
+                if (cond != null) {
+                    populateConditionMetadata(prod, cond, conditionSummaries, conditionTypes, conditionDays,
+                            conditionStartTimes, conditionEndTimes, conditionStartDates, conditionEndDates);
+                    if (isAvail && !isConditionActiveOnDate(cond, effectiveDate)) {
+                        isAvail = false;
+                        closedOnDateProducts.add(prod);
+                        statusReasons.put(prod, "OUTSIDE_WINDOW");
                     }
                 }
             }
+
+            effectiveAvailability.put(prod, isAvail);
         }
 
-        // Overlay persisted PostgreSQL AvailabilityRule rows (Terminal-wide first, then specific O-D route)
-        if (!AvailabilityRule.ALL_ROUTES.equals(normalizedRoute)) {
-            List<AvailabilityRule> terminalRules = availabilityRuleRepository
-                    .findByTenantCodeAndSiteCodeAndRouteCode(normalizedTenant, normalizedSite, AvailabilityRule.ALL_ROUTES);
-            applyDbOverlay(terminalRules, orderedProducts, productNames, toggles, phasedOut, caracalStatuses, savedInDb, conditions, false);
-        }
+        // Sort: active products first, closed-on-date / phased-out / unavailable below, preserving catalog order within ties
+        List<String> sortedProducts = new ArrayList<>(rawProductCodes);
+        sortedProducts.sort(Comparator
+                .comparing((String p) -> !Boolean.TRUE.equals(effectiveAvailability.get(p)))
+                .thenComparing(closedOnDateProducts::contains)
+                .thenComparing(phasedOutProducts::contains));
 
-        List<AvailabilityRule> routeRules = availabilityRuleRepository
-                .findByTenantCodeAndSiteCodeAndRouteCode(normalizedTenant, normalizedSite, normalizedRoute);
-        applyDbOverlay(routeRules, orderedProducts, productNames, toggles, phasedOut, caracalStatuses, savedInDb, conditions, true);
-
-        // Apply selected date against each product's TemporalCondition (day-of-week & promo date window)
-        for (String code : orderedProducts) {
-            if (Boolean.TRUE.equals(phasedOut.get(code))) {
-                toggles.put(code, false);
-                caracalStatuses.put(code, "PHASED_OUT");
-                continue;
-            }
-            TemporalCondition tc = conditions.get(code);
-            if (tc != null && Boolean.TRUE.equals(toggles.get(code)) && !isConditionActiveOnDate(tc, targetDate)) {
-                toggles.put(code, false);
-                caracalStatuses.put(code, "OUTSIDE_WINDOW");
-            }
-        }
-
-        // Sort products so items available on targetDate appear first, preserving catalog order within each group
-        List<String> sortedProducts = new ArrayList<>(orderedProducts);
-        sortedProducts.sort((a, b) -> {
-            boolean availA = Boolean.TRUE.equals(toggles.get(a));
-            boolean availB = Boolean.TRUE.equals(toggles.get(b));
-            if (availA != availB) {
-                return availA ? -1 : 1;
-            }
-            boolean phasedA = Boolean.TRUE.equals(phasedOut.get(a));
-            boolean phasedB = Boolean.TRUE.equals(phasedOut.get(b));
-            if (phasedA != phasedB) {
-                return phasedA ? 1 : -1;
-            }
-            return 0;
-        });
-
-        ProductAvailabilityView view = new ProductAvailabilityView(
+        return new ProductAvailabilityView(
+                normalizedTenant,
                 normalizedSite,
+                normalizedRoute,
                 sortedProducts,
-                toggles,
-                conditions);
-        view.setRouteCode(normalizedRoute);
-        view.setProductNames(productNames);
-        view.setPhasedOutProducts(phasedOut);
-        view.setCaracalStatuses(caracalStatuses);
-        view.setSavedInDb(savedInDb);
-        return view;
+                productNames,
+                effectiveAvailability,
+                statusReasons,
+                conditionSummaries,
+                conditionTypes,
+                conditionDays,
+                conditionStartTimes,
+                conditionEndTimes,
+                conditionStartDates,
+                conditionEndDates,
+                pendingDraftProducts,
+                phasedOutProducts,
+                closedOnDateProducts
+        );
     }
 
-    private boolean isConditionActiveOnDate(TemporalCondition tc, LocalDate date) {
-        if ("TEMPORARY_PROMO".equals(tc.getConditionType())) {
-            if (tc.getStartDate() != null && date.isBefore(tc.getStartDate())) {
-                return false;
-            }
-            if (tc.getEndDate() != null && date.isAfter(tc.getEndDate())) {
-                return false;
-            }
-        }
-        if (tc.getDaysOfWeek() != null && !tc.getDaysOfWeek().isEmpty()) {
-            int dayValue = date.getDayOfWeek().getValue();
-            if (!tc.getDaysOfWeek().contains(dayValue)) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private void populateOdAvailability(
-            String tenantCode,
-            String originSiteCode,
-            String routeCode,
-            Set<String> orderedProducts,
-            Map<String, Boolean> toggles,
-            Map<String, String> caracalStatuses) {
-
+    private void populateOdAvailability(String tenantCode,
+                                        String originSite,
+                                        String normalizedRoute,
+                                        List<String> productCodes,
+                                        String formattedAt,
+                                        Map<String, Boolean> baselineAvailable,
+                                        Map<String, String> statusReasons) {
         Optional<List<CaracalCatalogDtos.RateAssignmentSummary>> rateTableOpt =
-                caracalApiClient.fetchRateTable(
-                        new CaracalCatalogDtos.RateTableGetRequest(tenantCode, "RT-" + originSiteCode));
+                caracalApiClient.fetchRateTable(new CaracalCatalogDtos.RateTableGetRequest(tenantCode, "RT-" + originSite));
 
-        Set<String> soldAtOrigin = new HashSet<>();
-        if (rateTableOpt != null && rateTableOpt.isPresent()) {
+        Map<String, String> cellTypes = new HashMap<>();
+        if (rateTableOpt.isPresent()) {
             for (CaracalCatalogDtos.RateAssignmentSummary assignment : rateTableOpt.get()) {
-                if (assignment.productCode() == null || assignment.productCode().isBlank()) {
-                    continue;
-                }
-                String code = normalizeCode(assignment.productCode());
-                if ("VALUE".equalsIgnoreCase(assignment.cellType())) {
-                    soldAtOrigin.add(code);
+                if (assignment != null && assignment.productCode() != null) {
+                    cellTypes.put(normalizeCode(assignment.productCode()), assignment.cellType());
                 }
             }
         }
 
-        String destSiteCode = extractDestCode(routeCode);
-        for (String productCode : orderedProducts) {
-            if (!soldAtOrigin.contains(productCode)) {
-                toggles.put(productCode, false);
-                caracalStatuses.put(productCode, "NOT_SOLD");
+        String destSite = extractDestinationFromRoute(normalizedRoute);
+        for (String prod : productCodes) {
+            String cellType = cellTypes.getOrDefault(prod, "NOT_SOLD");
+            if (!"VALUE".equalsIgnoreCase(cellType)) {
+                baselineAvailable.put(prod, false);
+                statusReasons.put(prod, "NOT_SOLD");
                 continue;
             }
-
-            if (destSiteCode == null) {
-                toggles.put(productCode, true);
-                caracalStatuses.put(productCode, "SELLABLE");
+            if (destSite == null) {
+                baselineAvailable.put(prod, true);
+                statusReasons.put(prod, "AVAILABLE");
                 continue;
             }
-
             CaracalSimulationDtos.PriceSimulationResult sim = caracalApiClient.simulatePrice(
                     new CaracalSimulationDtos.PriceSimulateRequest(
-                            tenantCode, productCode, originSiteCode, Map.of("DEST", destSiteCode), null));
-
-            String status = classifyStatus(sim);
-            boolean sellable = "SELLABLE".equals(status);
-            toggles.put(productCode, sellable);
-            caracalStatuses.put(productCode, status);
+                            tenantCode,
+                            prod,
+                            originSite,
+                            Map.of("ORIGIN", originSite, "DEST", destSite),
+                            formattedAt,
+                            DEFAULT_CHANNEL));
+            if (sim != null && sim.response() != null && sim.response().pricing() != null && sim.response().pricing().total() != null) {
+                baselineAvailable.put(prod, true);
+                statusReasons.put(prod, "AVAILABLE");
+            } else {
+                baselineAvailable.put(prod, false);
+                String err = sim != null && sim.errorMessage() != null ? sim.errorMessage().toLowerCase(Locale.ROOT) : "";
+                statusReasons.put(prod, err.contains("condition") ? "OUTSIDE_WINDOW" : "NOT_SOLD");
+            }
         }
     }
 
-    private void populateZonalAvailability(
-            String tenantCode,
-            String stationCode,
-            Set<String> orderedProducts,
-            Map<String, Boolean> toggles,
-            Map<String, String> caracalStatuses) {
-
+    private void populateZonalAvailability(String tenantCode,
+                                           String stationCode,
+                                           List<String> productCodes,
+                                           String formattedAt,
+                                           Map<String, Boolean> baselineAvailable,
+                                           Map<String, String> statusReasons) {
+        String zoneKey = null;
         List<CaracalZonalDtos.SiteDimensionBinding> bindings = caracalApiClient.fetchStationZoneBindings(tenantCode);
-        String originZone = bindings == null ? null : bindings.stream()
-                .filter(b -> b != null && stationCode.equalsIgnoreCase(b.siteCode())
-                        && "ORIGIN_ZONE".equalsIgnoreCase(b.dimensionKey()))
-                .map(CaracalZonalDtos.SiteDimensionBinding::valueKey)
-                .filter(Objects::nonNull)
-                .map(this::normalizeCode)
-                .findFirst()
-                .orElse(null);
-
-        if (originZone == null) {
-            for (String productCode : orderedProducts) {
-                toggles.put(productCode, true);
-                caracalStatuses.put(productCode, "SELLABLE");
+        if (bindings != null) {
+            for (CaracalZonalDtos.SiteDimensionBinding b : bindings) {
+                if (b != null && stationCode.equalsIgnoreCase(b.siteCode())
+                        && (b.dimensionKey() == null || "ORIGIN_ZONE".equalsIgnoreCase(b.dimensionKey().trim()))) {
+                    zoneKey = normalizeCode(b.valueKey());
+                    break;
+                }
             }
+        }
+        if (zoneKey == null) {
+            List<CaracalZonalDtos.DimensionValueSummary> zones = caracalApiClient.fetchZones(tenantCode);
+            if (zones != null && !zones.isEmpty() && zones.get(0).key() != null) {
+                zoneKey = normalizeCode(zones.get(0).key());
+            }
+        }
+        if (zoneKey == null) {
             return;
         }
 
-        for (String productCode : orderedProducts) {
-            Map<String, String> dimensions = Map.of(
-                    "ORIGIN_ZONE", originZone,
-                    "DEST_ZONE", originZone,
-                    "FARE_CLASS", DEFAULT_FARE_CLASS);
-
+        for (String prod : productCodes) {
             CaracalSimulationDtos.PriceSimulationResult sim = caracalApiClient.simulatePrice(
                     new CaracalSimulationDtos.PriceSimulateRequest(
-                            tenantCode, productCode, null, dimensions, null, DEFAULT_CHANNEL));
-
-            String status = classifyStatus(sim);
-            boolean sellable = "SELLABLE".equals(status);
-            toggles.put(productCode, sellable);
-            caracalStatuses.put(productCode, status);
-        }
-    }
-
-    private String classifyStatus(CaracalSimulationDtos.PriceSimulationResult sim) {
-        if (sim == null || sim.response() == null || sim.response().pricing() == null
-                || sim.response().pricing().total() == null) {
-            String msg = (sim != null && sim.errorMessage() != null)
-                    ? sim.errorMessage().toLowerCase(Locale.ROOT)
-                    : "";
-            if (msg.contains(NOT_SOLD) || msg.contains(CONDITION)) {
-                return "NOT_SOLD";
-            }
-            if (msg.contains(NO_PRICE_RULE)) {
-                return "NA";
-            }
-            return "NOT_SOLD";
-        }
-        return "SELLABLE";
-    }
-
-    private void applyDbOverlay(
-            List<AvailabilityRule> rules,
-            Set<String> orderedProducts,
-            Map<String, String> productNames,
-            Map<String, Boolean> toggles,
-            Map<String, Boolean> phasedOut,
-            Map<String, String> caracalStatuses,
-            Map<String, Boolean> savedInDb,
-            Map<String, TemporalCondition> conditions,
-            boolean markSaved) {
-
-        for (AvailabilityRule rule : rules) {
-            String code = normalizeCode(rule.getProductCode());
-            orderedProducts.add(code);
-            productNames.putIfAbsent(code, code);
-
-            if (rule.isPhasedOut()) {
-                phasedOut.put(code, true);
-                toggles.put(code, false);
-                caracalStatuses.put(code, "PHASED_OUT");
-            } else if (!phasedOut.getOrDefault(code, false)) {
-                toggles.put(code, rule.isAvailable());
-                caracalStatuses.put(code, rule.isAvailable() ? "SELLABLE" : "NOT_SOLD");
-            }
-
-            if (markSaved) {
-                savedInDb.put(code, true);
-            }
-            if (rule.getTemporalCondition() != null) {
-                conditions.put(code, rule.getTemporalCondition());
+                            tenantCode,
+                            prod,
+                            null,
+                            Map.of("ORIGIN_ZONE", zoneKey, "DEST_ZONE", zoneKey, "FARE_CLASS", DEFAULT_FARE_CLASS),
+                            formattedAt,
+                            DEFAULT_CHANNEL));
+            if (sim != null && sim.response() != null && sim.response().pricing() != null && sim.response().pricing().total() != null) {
+                baselineAvailable.put(prod, true);
+                statusReasons.put(prod, "AVAILABLE");
+            } else {
+                baselineAvailable.put(prod, false);
+                String err = sim != null && sim.errorMessage() != null ? sim.errorMessage().toLowerCase(Locale.ROOT) : "";
+                statusReasons.put(prod, err.contains("condition") ? "OUTSIDE_WINDOW" : "NOT_SOLD");
             }
         }
     }
@@ -416,81 +410,42 @@ public class AvailabilityService {
     @Transactional
     public void stageAvailabilityDrafts(String tenantCode, List<AvailabilityDraftDTO> drafts) {
         if (drafts == null || drafts.isEmpty()) {
-            throw new IllegalArgumentException("At least one availability rule change is required.");
+            return;
         }
-
         String normalizedTenant = normalizeCode(tenantCode);
-        String actor = resolveActor();
-        boolean isClientServices = hasClientServicesRole();
+        String actor = actorService.resolveCurrentActor();
+        boolean isClientServices = currentUserIsClientServices();
 
-        for (AvailabilityDraftDTO draft : drafts) {
-            String normalizedSite = normalizeCode(draft.getSiteCode());
-            String normalizedRoute = normalizeRouteCode(draft.getRouteCode());
-            String normalizedProduct = normalizeCode(draft.getProductCode());
+        for (AvailabilityDraftDTO dto : drafts) {
+            String normalizedSite = normalizeCode(dto.getSiteCode());
+            String normalizedRoute = normalizeRouteCode(dto.getRouteCode());
+            String normalizedProduct = normalizeCode(dto.getProductCode());
 
             AvailabilityRule rule = availabilityRuleRepository
                     .findByTenantCodeAndSiteCodeAndRouteCodeAndProductCode(
                             normalizedTenant, normalizedSite, normalizedRoute, normalizedProduct)
                     .orElseGet(() -> new AvailabilityRule(
-                            normalizedTenant, normalizedSite, normalizedRoute, normalizedProduct, draft.isAvailable()));
+                            normalizedTenant, normalizedSite, normalizedRoute, normalizedProduct, dto.isAvailable()));
 
-            boolean requestedPhasedOut = Boolean.TRUE.equals(draft.getPhasedOut());
-            boolean changingPhasedOutState = (requestedPhasedOut != rule.isPhasedOut())
-                    || (rule.isPhasedOut() && draft.isAvailable());
-
-            if (changingPhasedOutState && !isClientServices) {
+            boolean requestedPhasedOut = Boolean.TRUE.equals(dto.getPhasedOut());
+            if ((rule.isPhasedOut() || requestedPhasedOut) && !isClientServices) {
                 throw new AccessDeniedException(
-                        "Only CLIENT_SERVICES administrators can phase out or reactivate permanently phased-out product: "
-                                + normalizedProduct);
+                        "Only CLIENT_SERVICES administrators can phase out or reactivate products.");
             }
 
-            if (requestedPhasedOut) {
-                rule.setPhasedOut(true);
-                rule.setAvailable(false);
-            } else {
-                rule.setPhasedOut(false);
-                rule.setAvailable(draft.isAvailable());
+            if (dto.getPhasedOut() != null) {
+                rule.setPhasedOut(requestedPhasedOut);
             }
-
+            rule.setAvailable(!rule.isPhasedOut() && dto.isAvailable());
             rule.setPendingPublish(true);
             rule.setUpdatedBy(actor);
             rule.setLastUpdated(LocalDateTime.now());
 
-            if (draft.isClearCondition()) {
+            if (Boolean.TRUE.equals(dto.getClearCondition())) {
                 rule.setTemporalCondition(null);
-            } else if (draft.getConditionType() != null && !draft.getConditionType().isBlank()) {
-                String condType = normalizeCode(draft.getConditionType());
-                TemporalCondition condition = rule.getTemporalCondition() != null
-                        ? rule.getTemporalCondition()
-                        : new TemporalCondition();
-
-                condition.setName(normalizedProduct + "_" + normalizedSite + "_RULE");
-                condition.setConditionType(condType);
-                condition.setStartTime(parseLocalTime(draft.getStartTime()));
-                condition.setEndTime(parseLocalTime(draft.getEndTime()));
-
-                if ("TEMPORARY_PROMO".equals(condType)) {
-                    LocalDate start = parseLocalDate(draft.getStartDate());
-                    LocalDate end = parseLocalDate(draft.getEndDate());
-                    if (start != null && end != null && end.isBefore(start)) {
-                        throw new IllegalArgumentException("End date cannot be before start date.");
-                    }
-                    condition.setDaysOfWeek(List.of());
-                    condition.setStartDate(start);
-                    condition.setEndDate(end);
-                } else {
-                    List<Integer> validDays = draft.getDaysOfWeek() == null ? List.of()
-                            : draft.getDaysOfWeek().stream()
-                                    .filter(d -> d != null && d >= 1 && d <= 7)
-                                    .distinct()
-                                    .sorted()
-                                    .toList();
-                    condition.setDaysOfWeek(validDays);
-                    condition.setStartDate(null);
-                    condition.setEndDate(null);
-                }
-
-                rule.setTemporalCondition(condition);
+            } else if (dto.getConditionType() != null && !dto.getConditionType().isBlank()) {
+                TemporalCondition cond = buildTemporalCondition(dto);
+                rule.setTemporalCondition(cond);
             }
 
             availabilityRuleRepository.save(rule);
@@ -502,74 +457,195 @@ public class AvailabilityService {
         String normalizedTenant = normalizeCode(tenantCode);
         String normalizedSite = normalizeCode(siteCode);
         String normalizedRoute = normalizeRouteCode(routeCode);
-        List<AvailabilityRule> saved = availabilityRuleRepository
-                .findByTenantCodeAndSiteCodeAndRouteCode(normalizedTenant, normalizedSite, normalizedRoute);
-        if (!saved.isEmpty()) {
-            availabilityRuleRepository.deleteAllInBatch(saved);
+
+        // Restrict deletion strictly to unpublished pending drafts so published rules are never wiped
+        List<AvailabilityRule> pendingMatches = availabilityRuleRepository
+                .findByTenantCodeAndSiteCode(normalizedTenant, normalizedSite)
+                .stream()
+                .filter(AvailabilityRule::isPendingPublish)
+                .filter(r -> normalizedRoute.equals(normalizeRouteCode(r.getRouteCode())))
+                .toList();
+
+        if (!pendingMatches.isEmpty()) {
+            availabilityRuleRepository.deleteAll(pendingMatches);
         }
     }
 
-    @Transactional(readOnly = true)
-    public List<AvailabilityRule> getPendingAvailabilityRules(String tenantCode) {
-        if (tenantCode == null || tenantCode.isBlank()) {
-            return List.of();
+    public boolean isConditionActiveOnDate(TemporalCondition cond, LocalDate date) {
+        if (cond == null || date == null) {
+            return true;
         }
-        return availabilityRuleRepository.findByTenantCodeAndPendingPublishTrue(normalizeCode(tenantCode));
+        String type = cond.getConditionType();
+        if ("TEMPORARY_PROMO".equalsIgnoreCase(type)) {
+            if (cond.getStartDate() != null && date.isBefore(cond.getStartDate())) {
+                return false;
+            }
+            if (cond.getEndDate() != null && date.isAfter(cond.getEndDate())) {
+                return false;
+            }
+            return true;
+        }
+        Set<Integer> days = cond.getDaysOfWeek();
+        if (days != null && !days.isEmpty()) {
+            return days.contains(date.getDayOfWeek().getValue());
+        }
+        return true;
     }
 
-    private String extractDestCode(String routeCode) {
-        if (routeCode == null || AvailabilityRule.ALL_ROUTES.equals(routeCode) || !routeCode.contains("->")) {
+    private TemporalCondition buildTemporalCondition(AvailabilityDraftDTO dto) {
+        String type = dto.getConditionType().trim().toUpperCase(Locale.ROOT);
+        LocalTime startTime = parseLocalTime(dto.getStartTime());
+        LocalTime endTime = parseLocalTime(dto.getEndTime());
+
+        if ("TEMPORARY_PROMO".equals(type)) {
+            LocalDate startDate = parseLocalDate(dto.getStartDate());
+            LocalDate endDate = parseLocalDate(dto.getEndDate());
+            if (startDate == null || endDate == null) {
+                throw new IllegalArgumentException("Start date and end date are required for a temporary promo.");
+            }
+            if (endDate.isBefore(startDate)) {
+                throw new IllegalArgumentException("End date cannot be earlier than start date.");
+            }
+            TemporalCondition cond = new TemporalCondition();
+            cond.setConditionType("TEMPORARY_PROMO");
+            cond.setStartDate(startDate);
+            cond.setEndDate(endDate);
+            cond.setStartTime(startTime);
+            cond.setEndTime(endTime);
+            return cond;
+        }
+
+        Set<Integer> days = dto.getDaysOfWeek() != null
+                ? new LinkedHashSet<>(dto.getDaysOfWeek())
+                : new LinkedHashSet<>();
+        if (days.isEmpty()) {
+            throw new IllegalArgumentException("At least one active day of the week must be selected.");
+        }
+        TemporalCondition cond = new TemporalCondition();
+        cond.setConditionType("RECURRING_WEEKLY");
+        cond.setDaysOfWeek(days);
+        cond.setStartTime(startTime);
+        cond.setEndTime(endTime);
+        return cond;
+    }
+
+    private void populateConditionMetadata(String prod,
+                                           TemporalCondition cond,
+                                           Map<String, String> summaries,
+                                           Map<String, String> types,
+                                           Map<String, String> daysMap,
+                                           Map<String, String> startTimes,
+                                           Map<String, String> endTimes,
+                                           Map<String, String> startDates,
+                                           Map<String, String> endDates) {
+        String type = cond.getConditionType() != null ? cond.getConditionType() : "RECURRING_WEEKLY";
+        types.put(prod, type);
+
+        String timeSuffix = "";
+        if (cond.getStartTime() != null && cond.getEndTime() != null) {
+            String st = cond.getStartTime().toString().substring(0, 5);
+            String et = cond.getEndTime().toString().substring(0, 5);
+            startTimes.put(prod, st);
+            endTimes.put(prod, et);
+            timeSuffix = " (" + st + "-" + et + ")";
+        }
+
+        if ("TEMPORARY_PROMO".equalsIgnoreCase(type)) {
+            String sd = cond.getStartDate() != null ? cond.getStartDate().toString() : "";
+            String ed = cond.getEndDate() != null ? cond.getEndDate().toString() : "";
+            startDates.put(prod, sd);
+            endDates.put(prod, ed);
+            summaries.put(prod, "Promo (" + sd + " to " + ed + ")" + timeSuffix);
+        } else {
+            Set<Integer> days = cond.getDaysOfWeek() != null ? cond.getDaysOfWeek() : Set.of();
+            String joinedNums = days.stream().sorted().map(String::valueOf).collect(Collectors.joining(","));
+            daysMap.put(prod, joinedNums);
+            String dayNames = days.stream()
+                    .sorted()
+                    .map(d -> DayOfWeek.of(d).getDisplayName(TextStyle.SHORT, Locale.ENGLISH))
+                    .collect(Collectors.joining(", "));
+            summaries.put(prod, (dayNames.isEmpty() ? "All Days" : dayNames) + timeSuffix);
+        }
+    }
+
+    private ZoneId findSiteZoneId(List<CaracalCatalogDtos.SiteSummary> sites, String siteCode) {
+        if (sites != null && siteCode != null) {
+            for (CaracalCatalogDtos.SiteSummary s : sites) {
+                if (s != null && siteCode.equalsIgnoreCase(s.siteCode()) && s.timezone() != null) {
+                    return s.timezone();
+                }
+            }
+        }
+        return findTenantZoneId(sites);
+    }
+
+    private ZoneId findTenantZoneId(List<CaracalCatalogDtos.SiteSummary> sites) {
+        if (sites != null) {
+            for (CaracalCatalogDtos.SiteSummary s : sites) {
+                if (s != null && s.timezone() != null) {
+                    return s.timezone();
+                }
+            }
+        }
+        return ZoneOffset.UTC;
+    }
+
+    private String formatPricingTimestamp(LocalDate date, ZoneId zoneId) {
+        LocalDate resolved = date != null ? date : LocalDate.now();
+        ZoneId zone = zoneId != null ? zoneId : ZoneOffset.UTC;
+        return resolved.atStartOfDay(zone).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
+    }
+
+    private String extractDestinationFromRoute(String normalizedRoute) {
+        if (normalizedRoute == null || AvailabilityRule.ALL_ROUTES.equals(normalizedRoute)) {
             return null;
         }
-        String[] parts = routeCode.split("->", 2);
-        return parts.length == 2 && !parts[1].isBlank() ? normalizeCode(parts[1]) : null;
-    }
-
-    private String normalizeRouteCode(String raw) {
-        if (raw == null || raw.isBlank() || AvailabilityRule.ALL_ROUTES.equalsIgnoreCase(raw.trim())) {
-            return AvailabilityRule.ALL_ROUTES;
+        int arrowIdx = normalizedRoute.indexOf("->");
+        if (arrowIdx < 0 || arrowIdx + 2 >= normalizedRoute.length()) {
+            return null;
         }
-        return raw.trim().toUpperCase(Locale.ROOT);
+        return normalizeCode(normalizedRoute.substring(arrowIdx + 2));
     }
 
-    private String normalizeCode(String raw) {
-        return raw == null ? null : raw.trim().toUpperCase(Locale.ROOT);
-    }
-
-    private LocalTime parseLocalTime(String raw) {
-        if (raw == null || raw.isBlank()) return null;
-        String trimmed = raw.trim();
-        try {
-            return LocalTime.parse(trimmed.length() == 5 ? trimmed + ":00" : trimmed);
-        } catch (DateTimeParseException ex) {
-            throw new IllegalArgumentException("Invalid time format (expected HH:mm or HH:mm:ss): " + raw, ex);
-        }
-    }
-
-    private LocalDate parseLocalDate(String raw) {
-        if (raw == null || raw.isBlank()) return null;
-        try {
-            return LocalDate.parse(raw.trim());
-        } catch (DateTimeParseException ex) {
-            throw new IllegalArgumentException("Invalid date format (expected YYYY-MM-DD): " + raw, ex);
-        }
-    }
-
-    private String resolveActor() {
-        try {
-            return actorService.currentActorHeader();
-        } catch (IllegalStateException ex) {
-            return "system";
-        }
-    }
-
-    private boolean hasClientServicesRole() {
+    private boolean currentUserIsClientServices() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth == null || auth.getAuthorities() == null) {
             return false;
         }
         return auth.getAuthorities().stream()
-                .anyMatch(a -> "ROLE_CLIENT_SERVICES".equals(a.getAuthority())
-                        || "CLIENT_SERVICES".equals(a.getAuthority()));
+                .anyMatch(a -> "ROLE_CLIENT_SERVICES".equals(a.getAuthority()));
+    }
+
+    private LocalTime parseLocalTime(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return LocalTime.parse(raw.trim());
+        } catch (DateTimeParseException ex) {
+            throw new IllegalArgumentException("Invalid time format: " + raw);
+        }
+    }
+
+    private LocalDate parseLocalDate(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(raw.trim());
+        } catch (DateTimeParseException ex) {
+            throw new IllegalArgumentException("Invalid date format: " + raw);
+        }
+    }
+
+    private String normalizeCode(String value) {
+        return value == null ? null : value.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private String normalizeRouteCode(String routeCode) {
+        if (routeCode == null || routeCode.isBlank()) {
+            return AvailabilityRule.ALL_ROUTES;
+        }
+        return routeCode.trim().toUpperCase(Locale.ROOT);
     }
 }
