@@ -7,6 +7,8 @@ import ca.sfu.cmpt276.nywfareconfig.availability.service.AvailabilityService;
 import ca.sfu.cmpt276.nywfareconfig.availability.service.AvailabilityService.StationOption;
 import ca.sfu.cmpt276.nywfareconfig.caracal.exception.CaracalApiException;
 import ca.sfu.cmpt276.nywfareconfig.fare.model.GridMode;
+import ca.sfu.cmpt276.nywfareconfig.security.AppUserDetails;
+import ca.sfu.cmpt276.nywfareconfig.security.model.Role;
 import ca.sfu.cmpt276.nywfareconfig.tenant.model.Tenant;
 import ca.sfu.cmpt276.nywfareconfig.tenant.model.TenantContext;
 import jakarta.servlet.http.HttpSession;
@@ -16,6 +18,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.validation.FieldError;
@@ -46,8 +49,12 @@ public class AvailabilityController {
     public String showAvailabilityPage(@RequestParam(value = "site", required = false) String siteParam,
                                        @RequestParam(value = "dest", required = false) String destParam,
                                        @RequestParam(value = "pricingDate", required = false) String pricingDateParam,
+                                       @AuthenticationPrincipal AppUserDetails currentUser,
                                        HttpSession session,
                                        Model model) {
+        boolean isClientServices = currentUser != null && currentUser.getRole() == Role.CLIENT_SERVICES;
+        model.addAttribute("isClientServices", isClientServices);
+
         Tenant activeTenant = tenantContext.getSelectedTenant();
         if (activeTenant == null) {
             return "availability/availability";
@@ -71,8 +78,6 @@ public class AvailabilityController {
             return "availability/availability";
         }
 
-        // Sync origin terminal with TenantContext.secondaryFilter in O-D mode so switching
-        // between /fares and /availability preserves the active terminal.
         String candidateSite = null;
         if (siteParam != null && !siteParam.isBlank()) {
             candidateSite = siteParam.trim().toUpperCase(Locale.ROOT);
@@ -103,7 +108,7 @@ public class AvailabilityController {
         if (activeTenant.getGridMode() == GridMode.OD) {
             try {
                 connectedDestinations = availabilityService.getConnectedDestinations(
-                        activeTenant.getCode(), resolvedSite, terminals);
+                        activeTenant.getCode(), resolvedSite, terminals, resolvedDate);
             } catch (CaracalApiException ex) {
                 log.warn("Unable to filter connected destinations from Caracal API: {}", ex.getMessage(), ex);
                 model.addAttribute("caracalAvailabilityErrorMessage", ex.getMessage());
@@ -183,7 +188,7 @@ public class AvailabilityController {
         availabilityService.stageAvailabilityDrafts(tenantCode, drafts);
         return ResponseEntity.ok(Map.of(
             "status", "SUCCESS",
-            "message", drafts.size() + " availability rule(s) saved to PostgreSQL drafts."
+            "message", drafts.size() + " availability rule(s) saved to staged drafts."
         ));
     }
 
@@ -201,7 +206,7 @@ public class AvailabilityController {
         availabilityService.discardSavedDrafts(tenantContext.getSelectedTenant().getCode(), siteCode, routeCode);
         return ResponseEntity.ok(Map.of(
             "status", "SUCCESS",
-            "message", "Saved drafts discarded for " + siteCode + "."
+            "message", "Staged drafts discarded for " + siteCode + "."
         ));
     }
 

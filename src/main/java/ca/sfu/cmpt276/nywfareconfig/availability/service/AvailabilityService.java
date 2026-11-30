@@ -10,10 +10,11 @@ import ca.sfu.cmpt276.nywfareconfig.caracal.dto.CaracalCatalogDtos;
 import ca.sfu.cmpt276.nywfareconfig.caracal.dto.CaracalSimulationDtos;
 import ca.sfu.cmpt276.nywfareconfig.caracal.dto.CaracalZonalDtos;
 import ca.sfu.cmpt276.nywfareconfig.fare.dto.FareStatus;
+import ca.sfu.cmpt276.nywfareconfig.fare.model.DraftStatus;
 import ca.sfu.cmpt276.nywfareconfig.fare.model.FareDraft;
 import ca.sfu.cmpt276.nywfareconfig.fare.model.GridMode;
 import ca.sfu.cmpt276.nywfareconfig.fare.repository.FareDraftRepository;
-import ca.sfu.cmpt276.nywfareconfig.security.service.ActorService;
+import ca.sfu.cmpt276.nywfareconfig.security.ActorService;
 import ca.sfu.cmpt276.nywfareconfig.tenant.model.Tenant;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
@@ -80,7 +81,7 @@ public class AvailabilityService {
         List<CaracalCatalogDtos.ProductSummary> products = caracalApiClient.fetchProducts(normalizedTenant);
         List<String> activeProducts = (products == null ? List.<CaracalCatalogDtos.ProductSummary>of() : products)
                 .stream()
-                .filter(p -> p != null && p.active() && p.code() != null && !p.code().isBlank())
+                .filter(p -> p != null && p.isActive() && p.code() != null && !p.code().isBlank())
                 .map(p -> normalizeCode(p.code()))
                 .toList();
 
@@ -161,7 +162,7 @@ public class AvailabilityService {
 
         if (catalogProducts != null) {
             for (CaracalCatalogDtos.ProductSummary prod : catalogProducts) {
-                if (prod == null || !prod.active() || prod.code() == null || prod.code().isBlank()) {
+                if (prod == null || !prod.isActive() || prod.code() == null || prod.code().isBlank()) {
                     continue;
                 }
                 String code = normalizeCode(prod.code());
@@ -190,10 +191,11 @@ public class AvailabilityService {
 
         // Overlay pending FareDraft changes matching the selected scope (never let a single-dest draft overwrite ALL)
         String selectedDest = extractDestinationFromRoute(normalizedRoute);
-        List<FareDraft> tenantFareDrafts = fareDraftRepository.findByTenantCode(normalizedTenant);
+        List<FareDraft> tenantFareDrafts = fareDraftRepository.findByTenantCodeAndDraftStatus(
+                normalizedTenant, DraftStatus.PENDING);
         if (tenantFareDrafts != null) {
             for (FareDraft fd : tenantFareDrafts) {
-                if (fd == null || fd.getStatus() != FareStatus.PENDING || fd.getProductCode() == null) {
+                if (fd == null || fd.getProductCode() == null) {
                     continue;
                 }
                 String prod = normalizeCode(fd.getProductCode());
@@ -413,7 +415,7 @@ public class AvailabilityService {
             return;
         }
         String normalizedTenant = normalizeCode(tenantCode);
-        String actor = actorService.resolveCurrentActor();
+        String actor = actorService.currentActorHeader();
         boolean isClientServices = currentUserIsClientServices();
 
         for (AvailabilityDraftDTO dto : drafts) {
@@ -441,7 +443,7 @@ public class AvailabilityService {
             rule.setUpdatedBy(actor);
             rule.setLastUpdated(LocalDateTime.now());
 
-            if (Boolean.TRUE.equals(dto.getClearCondition())) {
+            if (dto.isClearCondition()) {
                 rule.setTemporalCondition(null);
             } else if (dto.getConditionType() != null && !dto.getConditionType().isBlank()) {
                 TemporalCondition cond = buildTemporalCondition(dto);
@@ -485,7 +487,7 @@ public class AvailabilityService {
             }
             return true;
         }
-        Set<Integer> days = cond.getDaysOfWeek();
+        List<Integer> days = cond.getDaysOfWeek();
         if (days != null && !days.isEmpty()) {
             return days.contains(date.getDayOfWeek().getValue());
         }
@@ -515,9 +517,9 @@ public class AvailabilityService {
             return cond;
         }
 
-        Set<Integer> days = dto.getDaysOfWeek() != null
-                ? new LinkedHashSet<>(dto.getDaysOfWeek())
-                : new LinkedHashSet<>();
+        List<Integer> days = dto.getDaysOfWeek() != null
+                ? new ArrayList<>(new LinkedHashSet<>(dto.getDaysOfWeek()))
+                : new ArrayList<>();
         if (days.isEmpty()) {
             throw new IllegalArgumentException("At least one active day of the week must be selected.");
         }
@@ -557,10 +559,11 @@ public class AvailabilityService {
             endDates.put(prod, ed);
             summaries.put(prod, "Promo (" + sd + " to " + ed + ")" + timeSuffix);
         } else {
-            Set<Integer> days = cond.getDaysOfWeek() != null ? cond.getDaysOfWeek() : Set.of();
-            String joinedNums = days.stream().sorted().map(String::valueOf).collect(Collectors.joining(","));
+            List<Integer> days = cond.getDaysOfWeek() != null ? cond.getDaysOfWeek() : List.of();
+            String joinedNums = days.stream().distinct().sorted().map(String::valueOf).collect(Collectors.joining(","));
             daysMap.put(prod, joinedNums);
             String dayNames = days.stream()
+                    .distinct()
                     .sorted()
                     .map(d -> DayOfWeek.of(d).getDisplayName(TextStyle.SHORT, Locale.ENGLISH))
                     .collect(Collectors.joining(", "));

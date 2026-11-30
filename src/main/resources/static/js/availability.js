@@ -10,9 +10,23 @@ document.addEventListener("DOMContentLoaded", function () {
 
     const btnSave = document.getElementById("btnSaveAvailabilityDrafts");
     const btnDiscard = document.getElementById("discardDraftsBtn");
+    const btnDiscardSaved = document.getElementById("btnDiscardSavedDrafts");
     const changesCounter = document.getElementById("changesCounter");
     const alertBanner = document.getElementById("availabilityAlert");
     const alertText = document.getElementById("availabilityAlertText");
+
+    function getCsrfHeaders(includeJson = true) {
+        const csrfToken = document.querySelector('meta[name="_csrf"]')?.getAttribute("content");
+        const csrfHeader = document.querySelector('meta[name="_csrf_header"]')?.getAttribute("content");
+        const headers = {};
+        if (includeJson) {
+            headers["Content-Type"] = "application/json";
+        }
+        if (csrfToken && csrfHeader) {
+            headers[csrfHeader] = csrfToken;
+        }
+        return headers;
+    }
 
     function formatTargetLabel(productCode) {
         const destDisplay = stagedAvailabilityDrafts.destCode === "ALL"
@@ -27,7 +41,23 @@ document.addEventListener("DOMContentLoaded", function () {
         alertBanner.className = `alert alert-${variant} alert-dismissible fade show mb-3 shadow-sm`;
     }
 
-    // --- 1. Handle toggle switches ---
+    function ensureDraft(productCode) {
+        if (!stagedAvailabilityDrafts.drafts[productCode]) {
+            const toggleEl = document.getElementById(`toggle-${productCode}`);
+            const row = document.querySelector(`tr[data-product="${productCode}"]`);
+            const isPhasedOut = row?.getAttribute("data-phased-out") === "true";
+            stagedAvailabilityDrafts.drafts[productCode] = {
+                siteCode: stagedAvailabilityDrafts.siteCode,
+                routeCode: stagedAvailabilityDrafts.routeCode,
+                productCode: productCode,
+                available: toggleEl ? toggleEl.checked : true,
+                phasedOut: isPhasedOut
+            };
+        }
+        return stagedAvailabilityDrafts.drafts[productCode];
+    }
+
+    // --- 1. Handle availability toggle switches ---
     document.querySelectorAll(".availability-toggle").forEach(toggle => {
         toggle.addEventListener("change", function () {
             const productCode = this.getAttribute("data-product");
@@ -39,15 +69,50 @@ document.addEventListener("DOMContentLoaded", function () {
                 statusLabel.textContent = isAvailable ? "Available" : "Unavailable";
             }
 
-            if (!stagedAvailabilityDrafts.drafts[productCode]) {
-                stagedAvailabilityDrafts.drafts[productCode] = {
-                    siteCode: stagedAvailabilityDrafts.siteCode,
-                    routeCode: stagedAvailabilityDrafts.routeCode,
-                    productCode: productCode,
-                    available: isAvailable
-                };
+            const draft = ensureDraft(productCode);
+            draft.available = isAvailable;
+
+            markRowStaged(row);
+            enableSaveButton();
+        });
+    });
+
+    // --- 1b. Handle CLIENT_SERVICES permanent phase-out / reactivate toggles ---
+    document.querySelectorAll(".phased-out-toggle").forEach(btn => {
+        btn.addEventListener("click", function () {
+            const productCode = this.getAttribute("data-product");
+            const nextPhasedOut = this.getAttribute("data-next-phased-out") === "true";
+            const row = this.closest("tr");
+            const toggleEl = document.getElementById(`toggle-${productCode}`);
+            const statusLabel = row?.querySelector(".status-label");
+
+            const draft = ensureDraft(productCode);
+            draft.phasedOut = nextPhasedOut;
+
+            if (nextPhasedOut) {
+                draft.available = false;
+                if (toggleEl) {
+                    toggleEl.checked = false;
+                    toggleEl.disabled = true;
+                }
+                if (statusLabel) statusLabel.textContent = "Phased Out";
+                this.setAttribute("data-next-phased-out", "false");
+                this.className = "btn btn-sm btn-outline-success phased-out-toggle";
+                this.innerHTML = `<i class="bi bi-arrow-counterclockwise me-1"></i> Reactivate`;
             } else {
-                stagedAvailabilityDrafts.drafts[productCode].available = isAvailable;
+                draft.available = true;
+                if (toggleEl) {
+                    toggleEl.checked = true;
+                    toggleEl.disabled = false;
+                }
+                if (statusLabel) statusLabel.textContent = "Available";
+                this.setAttribute("data-next-phased-out", "true");
+                this.className = "btn btn-sm btn-outline-danger phased-out-toggle";
+                this.innerHTML = `<i class="bi bi-slash-circle me-1"></i> Phase Out`;
+            }
+
+            if (row) {
+                row.setAttribute("data-phased-out", String(nextPhasedOut));
             }
 
             markRowStaged(row);
@@ -55,31 +120,60 @@ document.addEventListener("DOMContentLoaded", function () {
         });
     });
 
-    // --- 2. Modal condition builder with per-product preload & clean reset ---
+    // --- 2. Modal condition builder with validation & clearCondition reset ---
     const typeRecurring = document.getElementById("typeRecurring");
     const typePromo = document.getElementById("typePromo");
     const sectionDaysOfWeek = document.getElementById("sectionDaysOfWeek");
     const sectionTimeRange = document.getElementById("sectionTimeRange");
     const sectionDateRange = document.getElementById("sectionDateRange");
+    const modalValidationError = document.getElementById("modalValidationError");
 
-    function updateModalVisibility() {
+    function showModalError(msg) {
+        if (!modalValidationError) {
+            showBanner(msg, "warning");
+            return;
+        }
+        modalValidationError.textContent = msg;
+        modalValidationError.classList.remove("d-none");
+    }
+
+    function clearModalError() {
+        if (modalValidationError) {
+            modalValidationError.textContent = "";
+            modalValidationError.classList.add("d-none");
+        }
+    }
+
+    function updateModalVisibility(clearPromoTimes = false) {
+        clearModalError();
         if (typeRecurring && typeRecurring.checked) {
             sectionDaysOfWeek?.classList.remove("d-none");
             sectionDateRange?.classList.add("d-none");
             sectionTimeRange?.classList.remove("d-none");
+            const inputStartTime = document.getElementById("inputStartTime");
+            const inputEndTime = document.getElementById("inputEndTime");
+            if (inputStartTime && !inputStartTime.value) inputStartTime.value = "06:00";
+            if (inputEndTime && !inputEndTime.value) inputEndTime.value = "22:00";
         } else if (typePromo && typePromo.checked) {
             sectionDaysOfWeek?.classList.add("d-none");
             sectionDateRange?.classList.remove("d-none");
             sectionTimeRange?.classList.remove("d-none");
+            if (clearPromoTimes) {
+                const inputStartTime = document.getElementById("inputStartTime");
+                const inputEndTime = document.getElementById("inputEndTime");
+                if (inputStartTime) inputStartTime.value = "";
+                if (inputEndTime) inputEndTime.value = "";
+            }
         }
     }
 
     if (typeRecurring && typePromo) {
-        typeRecurring.addEventListener("change", updateModalVisibility);
-        typePromo.addEventListener("change", updateModalVisibility);
+        typeRecurring.addEventListener("change", () => updateModalVisibility(false));
+        typePromo.addEventListener("change", () => updateModalVisibility(true));
     }
 
     function openModalForProduct(productCode) {
+        clearModalError();
         document.getElementById("modalProductCode").value = productCode;
         document.getElementById("modalTargetLabel").textContent = formatTargetLabel(productCode);
 
@@ -95,17 +189,21 @@ document.addEventListener("DOMContentLoaded", function () {
                 ? row.getAttribute("data-days").split(",").map(v => parseInt(v, 10)).filter(n => !isNaN(n))
                 : [1, 2, 3, 4, 5]);
 
-        const startTimeRaw = staged?.startTime
-            ? staged.startTime.slice(0, 5)
-            : (row?.getAttribute("data-start-time") || "06:00");
-        const endTimeRaw = staged?.endTime
-            ? staged.endTime.slice(0, 5)
-            : (row?.getAttribute("data-end-time") || "22:00");
+        const isPromo = conditionType === "TEMPORARY_PROMO";
+        const defaultStart = isPromo ? "" : "06:00";
+        const defaultEnd = isPromo ? "" : "22:00";
+
+        const startTimeRaw = staged?.startTime !== undefined
+            ? (staged.startTime ? staged.startTime.slice(0, 5) : "")
+            : (row?.getAttribute("data-start-time") || defaultStart);
+        const endTimeRaw = staged?.endTime !== undefined
+            ? (staged.endTime ? staged.endTime.slice(0, 5) : "")
+            : (row?.getAttribute("data-end-time") || defaultEnd);
 
         const startDateRaw = staged?.startDate ?? (row?.getAttribute("data-start-date") || "");
         const endDateRaw = staged?.endDate ?? (row?.getAttribute("data-end-date") || "");
 
-        if (conditionType === "TEMPORARY_PROMO" && typePromo) {
+        if (isPromo && typePromo) {
             typePromo.checked = true;
         } else if (typeRecurring) {
             typeRecurring.checked = true;
@@ -125,7 +223,7 @@ document.addEventListener("DOMContentLoaded", function () {
         if (inputStartDate) inputStartDate.value = startDateRaw;
         if (inputEndDate) inputEndDate.value = endDateRaw;
 
-        updateModalVisibility();
+        updateModalVisibility(false);
     }
 
     const btnOpenConditionModal = document.getElementById("btnOpenConditionModal");
@@ -146,30 +244,37 @@ document.addEventListener("DOMContentLoaded", function () {
     const btnApplyCondition = document.getElementById("btnApplyCondition");
     if (btnApplyCondition) {
         btnApplyCondition.addEventListener("click", function () {
+            clearModalError();
             const productCode = document.getElementById("modalProductCode").value;
             const conditionType = document.querySelector('input[name="conditionType"]:checked')?.value || "RECURRING_WEEKLY";
 
             const selectedDays = Array.from(document.querySelectorAll(".day-checkbox:checked"))
                 .map(cb => parseInt(cb.value, 10));
-            const startTime = document.getElementById("inputStartTime")?.value || "";
-            const endTime = document.getElementById("inputEndTime")?.value || "";
-            const startDate = document.getElementById("inputStartDate")?.value || "";
-            const endDate = document.getElementById("inputEndDate")?.value || "";
+            const startTime = document.getElementById("inputStartTime")?.value?.trim() || "";
+            const endTime = document.getElementById("inputEndTime")?.value?.trim() || "";
+            const startDate = document.getElementById("inputStartDate")?.value?.trim() || "";
+            const endDate = document.getElementById("inputEndDate")?.value?.trim() || "";
 
-            if (!stagedAvailabilityDrafts.drafts[productCode]) {
-                const toggleState = document.getElementById(`toggle-${productCode}`)?.checked ?? true;
-                stagedAvailabilityDrafts.drafts[productCode] = {
-                    siteCode: stagedAvailabilityDrafts.siteCode,
-                    routeCode: stagedAvailabilityDrafts.routeCode,
-                    productCode: productCode,
-                    available: toggleState
-                };
+            if (conditionType === "RECURRING_WEEKLY" && selectedDays.length === 0) {
+                showModalError("Select at least one active day of the week for a recurring weekly schedule.");
+                return;
             }
 
-            const draft = stagedAvailabilityDrafts.drafts[productCode];
+            if (conditionType === "TEMPORARY_PROMO" && (!startDate || !endDate)) {
+                showModalError("Both Effective Start Date and Effective End Date are required for a temporary promo.");
+                return;
+            }
+
+            if (conditionType === "TEMPORARY_PROMO" && endDate < startDate) {
+                showModalError("Effective End Date cannot be earlier than Effective Start Date.");
+                return;
+            }
+
+            const draft = ensureDraft(productCode);
+            draft.clearCondition = false;
             draft.conditionType = conditionType;
-            draft.startTime = startTime ? `${startTime}:00` : null;
-            draft.endTime = endTime ? `${endTime}:00` : null;
+            draft.startTime = startTime || null;
+            draft.endTime = endTime || null;
 
             if (conditionType === "TEMPORARY_PROMO") {
                 draft.daysOfWeek = [];
@@ -185,10 +290,10 @@ document.addEventListener("DOMContentLoaded", function () {
             if (row) {
                 const badgeContainer = row.querySelector(".temporal-condition-badge-container");
                 if (badgeContainer) {
-                    const timeSuffix = (startTime && endTime) ? ` (${startTime}-${endTime})` : "";
+                    const timeSuffix = (startTime && endTime) ? ` (${startTime.slice(0, 5)}-${endTime.slice(0, 5)})` : "";
                     const badgeText = conditionType === "RECURRING_WEEKLY"
                         ? `${selectedDays.length} Days${timeSuffix}`
-                        : `Promo (${startDate || "Start"} to ${endDate || "End"})${timeSuffix}`;
+                        : `Promo (${startDate} to ${endDate})${timeSuffix}`;
                     badgeContainer.innerHTML = `
                         <span class="badge bg-warning-subtle text-warning-emphasis border border-warning condition-badge">
                             <i class="bi bi-clock-history me-1"></i>${badgeText}
@@ -206,13 +311,48 @@ document.addEventListener("DOMContentLoaded", function () {
         });
     }
 
-    // --- 3. Helpers, discard & batch save to PostgreSQL drafts ---
+    const btnClearCondition = document.getElementById("btnClearCondition");
+    if (btnClearCondition) {
+        btnClearCondition.addEventListener("click", function () {
+            clearModalError();
+            const productCode = document.getElementById("modalProductCode").value;
+            const draft = ensureDraft(productCode);
+            draft.clearCondition = true;
+            draft.conditionType = null;
+            draft.daysOfWeek = [];
+            draft.startTime = null;
+            draft.endTime = null;
+            draft.startDate = null;
+            draft.endDate = null;
+
+            const row = document.querySelector(`tr[data-product="${productCode}"]`);
+            if (row) {
+                const badgeContainer = row.querySelector(".temporal-condition-badge-container");
+                if (badgeContainer) {
+                    badgeContainer.innerHTML = `
+                        <span class="badge border px-2 py-1 condition-badge bg-secondary-subtle text-secondary border-secondary-subtle">
+                            <i class="bi bi-clock-history me-1"></i>All Days Active
+                        </span>
+                    `;
+                }
+                markRowStaged(row);
+            }
+
+            enableSaveButton();
+
+            const modalEl = document.getElementById("conditionBuilderModal");
+            const modalInstance = bootstrap.Modal.getInstance(modalEl);
+            if (modalInstance) modalInstance.hide();
+        });
+    }
+
+    // --- 3. Helpers, discard & batch save to staged drafts ---
     function markRowStaged(row) {
         if (!row) return;
         const stagedBadge = row.querySelector(".staged-badge");
         if (stagedBadge) {
             stagedBadge.className = "badge bg-warning-subtle text-warning-emphasis border border-warning staged-badge";
-            stagedBadge.innerHTML = `<i class="bi bi-pencil-fill me-1"></i>STAGED MODIFICATION`;
+            stagedBadge.innerHTML = `<i class="bi bi-pencil-fill me-1"></i>UNSAVED CHANGE`;
         }
     }
 
@@ -231,7 +371,7 @@ document.addEventListener("DOMContentLoaded", function () {
             btnDiscard.removeAttribute("disabled");
         }
         showBanner(
-            'Modifications are held in client staging buffer. Click "Save Availability Drafts" to persist across pages.',
+            'You have unsaved changes. Click "Save Availability Drafts" to save them to staged drafts.',
             "info"
         );
     }
@@ -243,6 +383,30 @@ document.addEventListener("DOMContentLoaded", function () {
         });
     }
 
+    if (btnDiscardSaved) {
+        btnDiscardSaved.addEventListener("click", function () {
+            const params = new URLSearchParams({
+                site: stagedAvailabilityDrafts.siteCode,
+                route: stagedAvailabilityDrafts.routeCode
+            });
+            fetch(`/availability/api/discard?${params.toString()}`, {
+                method: "POST",
+                headers: getCsrfHeaders(false)
+            })
+            .then(async response => {
+                const body = await response.json().catch(() => ({}));
+                if (!response.ok) {
+                    throw new Error(body.message || `Failed to discard staged drafts (${response.status}).`);
+                }
+                stagedAvailabilityDrafts.isDirty = false;
+                window.location.reload();
+            })
+            .catch(error => {
+                showBanner(error.message || "Error discarding staged drafts.", "danger");
+            });
+        });
+    }
+
     if (btnSave) {
         btnSave.addEventListener("click", function () {
             const payload = Object.values(stagedAvailabilityDrafts.drafts);
@@ -251,18 +415,9 @@ document.addEventListener("DOMContentLoaded", function () {
             btnSave.classList.add("disabled");
             btnSave.setAttribute("disabled", "true");
 
-            const csrfToken = document.querySelector('meta[name="_csrf"]')?.getAttribute("content");
-            const csrfHeader = document.querySelector('meta[name="_csrf_header"]')?.getAttribute("content");
-            const headers = {
-                "Content-Type": "application/json"
-            };
-            if (csrfToken && csrfHeader) {
-                headers[csrfHeader] = csrfToken;
-            }
-
             fetch("/availability/api/stage", {
                 method: "POST",
-                headers: headers,
+                headers: getCsrfHeaders(true),
                 body: JSON.stringify(payload)
             })
             .then(async response => {
@@ -277,18 +432,19 @@ document.addEventListener("DOMContentLoaded", function () {
                 stagedAvailabilityDrafts.drafts = {};
                 if (changesCounter) changesCounter.textContent = "0";
                 if (btnDiscard) btnDiscard.setAttribute("disabled", "true");
+                if (btnDiscardSaved) btnDiscardSaved.removeAttribute("disabled");
 
-                showBanner(data.message || "Availability rules saved to PostgreSQL drafts.", "success");
+                showBanner(data.message || "Availability rules saved to staged drafts.", "success");
 
                 document.querySelectorAll(".staged-badge").forEach(badge => {
-                    if (badge.textContent.includes("STAGED")) {
+                    if (badge.textContent.includes("UNSAVED")) {
                         badge.className = "badge bg-info-subtle text-info-emphasis border border-info-subtle staged-badge";
-                        badge.innerHTML = `<i class="bi bi-database-check me-1"></i>Saved in DB`;
+                        badge.innerHTML = `<i class="bi bi-check2-square me-1"></i>Staged`;
                     }
                 });
             })
             .catch(error => {
-                console.error("Staging error:", error);
+                console.error("Save error:", error);
                 btnSave.classList.remove("disabled");
                 btnSave.removeAttribute("disabled");
                 showBanner(error.message || "Error saving availability changes.", "danger");
@@ -296,7 +452,7 @@ document.addEventListener("DOMContentLoaded", function () {
         });
     }
 
-    // --- 4. Unsaved-changes "Are you sure?" navigation & filter guard ---
+    // --- 4. Unsaved-changes navigation & filter guard ---
     let pendingLeaveAction = null;
     const unsavedModalEl = document.getElementById("unsavedNavigationModal");
     const unsavedModal = unsavedModalEl ? new bootstrap.Modal(unsavedModalEl) : null;
@@ -310,7 +466,7 @@ document.addEventListener("DOMContentLoaded", function () {
         pendingLeaveAction = actionFn;
         if (unsavedModal) {
             unsavedModal.show();
-        } else if (window.confirm("You have unsaved availability changes that will not persist. Are you sure you want to leave?")) {
+        } else if (window.confirm("You have unsaved availability changes that will be lost. Are you sure you want to leave?")) {
             stagedAvailabilityDrafts.isDirty = false;
             actionFn();
         }
@@ -328,7 +484,6 @@ document.addEventListener("DOMContentLoaded", function () {
         });
     }
 
-    // Guard sidebar & navbar links
     document.querySelectorAll("aside a.nav-link, aside a[href], header a[href]").forEach(link => {
         link.addEventListener("click", function (event) {
             const href = this.getAttribute("href");
@@ -342,7 +497,6 @@ document.addEventListener("DOMContentLoaded", function () {
         });
     });
 
-    // Guard origin, destination, and effective date filter inputs
     const filterForm = document.getElementById("availabilityFilterForm");
     const siteSelect = document.getElementById("siteSelect");
     const destSelect = document.getElementById("destSelect");
@@ -366,7 +520,6 @@ document.addEventListener("DOMContentLoaded", function () {
         });
     });
 
-    // Guard global tenant switcher dropdown in navbar
     const tenantSelect = document.getElementById("globalTenantSelect");
     if (tenantSelect && tenantSelect.form) {
         let prevTenant = tenantSelect.value;
@@ -386,7 +539,6 @@ document.addEventListener("DOMContentLoaded", function () {
         });
     }
 
-    // Native browser tab close / hard refresh fallback
     window.addEventListener("beforeunload", function (event) {
         if (stagedAvailabilityDrafts.isDirty) {
             event.preventDefault();
