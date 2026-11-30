@@ -28,9 +28,19 @@
                  data-filter-value=${tenantContext.secondaryFilter}">
         <thead class="table-light">
           <tr>
-            <!-- Corner Axis Label -->
-            <th class="text-secondary small text-uppercase text-start ps-3" style="min-width: 180px;"
-              th:text="${tenantContext.selectedTenant.odMode ? 'Outbound Destination' : 'Origin / Destination Zone'}">
+            <!-- Corner Axis Label (O-D Mode) -->
+            <th th:if="${tenantContext.selectedTenant.odMode}"
+              class="text-secondary small text-uppercase text-start ps-3" style="min-width: 180px;">
+              Outbound Destination
+            </th>
+
+            <!-- Corner Axis Label (Zonal Mode) -->
+            <th th:unless="${tenantContext.selectedTenant.odMode}"
+              class="fare-axis-corner text-secondary text-uppercase p-0" style="min-width: 180px;">
+              <div class="fare-axis-corner-inner">
+                <span class="fare-axis-col-label">Dest Zone <i class="bi bi-arrow-right"></i></span>
+                <span class="fare-axis-row-label"><i class="bi bi-arrow-down"></i> Origin Zone</span>
+              </div>
             </th>
 
             <!-- Column Headers (Products or Destination Zones) -->
@@ -50,10 +60,13 @@
 
             <!-- Matrix Intersection Cells -->
             <td th:each="cell : ${row}" class="py-2 px-3 fare-cell-container"
-              th:classappend="${cell.hasPendingDraft} ? 'cell-staged'" th:attr="data-row-key=${cell.rowKey}, data-col-key=${cell.colKey}, data-status=${cell.status},
+              th:classappend="${cell.hasPendingDraft} ? 'cell-staged'"
+              th:attr="data-row-key=${cell.rowKey}, data-col-key=${cell.colKey}, data-status=${cell.status},
                 data-inline-editable=${cell.editable and tenantContext.selectedTenant.odMode},
                 data-value=${cell.price}, data-original-price=${cell.price},
-                data-staged=${cell.hasPendingDraft}">
+                data-staged=${cell.hasPendingDraft},
+                data-tier-code=${!tenantContext.selectedTenant.odMode and cell.active ? cell.tierCode : null},
+                title=${!tenantContext.selectedTenant.odMode and cell.active and cell.tierCode != null ? 'Tier ' + #strings.replace(cell.tierCode, 'TIER_', '') : null}">
 
               <!-- Subtle Staged Draft Indicator -->
               <span th:if="${cell.hasPendingDraft}" class="fare-cell-staged-dot" title="Staged draft (pending publish)">

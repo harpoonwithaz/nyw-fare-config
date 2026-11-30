@@ -1,31 +1,201 @@
-/* STORY 2.6b: Transaction Review Diff Modal
-   Displays staged in-memory fare changes from DraftStateManager before batch submission. */
+/* Transaction Review Diff Modal
+   Displays staged in-memory fare and rate-tier changes from DraftStateManager before batch submission. */
 
-   (function () {
+(function () {
   "use strict";
 
-  // Backend endpoint for saving pending fare changes as drafts.
   const DRAFT_ENDPOINT = "/fares/drafts";
   const SAVED_FEEDBACK_KEY = "staged_Toast";
 
-  // Format a numeric fare as a currency string for the review table.
+  const OD_HEADERS = [
+    "Origin",
+    "Destination",
+    "Product / Tier",
+    "Original Rate",
+    "New Rate"
+  ];
+
+  const ZONAL_HEADERS = [
+    "Product",
+    "Origin Zone",
+    "Destination Zone",
+    "Original Rate",
+    "New Rate"
+  ];
+
   function formatPrice(price) {
     const parsed = Number(price);
     return Number.isFinite(parsed) ? "$" + parsed.toFixed(2) : "$0.00";
   }
 
-  // Populate the review modal with all currently staged fare changes.
-  function renderReviewTable(changes) {
+  function normalizeTierCode(tierCode) {
+    return String(tierCode ?? "").trim().toUpperCase();
+  }
+
+  function getActiveGridContext() {
+    const table = document.querySelector(".fare-matrix-table");
+    if (!table) {
+      return { table: null, tenantCode: "", gridMode: "OD", filterValue: "" };
+    }
+
+    return {
+      table: table,
+      tenantCode: (table.dataset.tenant || "").trim(),
+      gridMode: (table.dataset.gridMode || "OD").trim().toUpperCase(),
+      filterValue: (table.dataset.filterValue || "").trim()
+    };
+  }
+
+  // Expands Zonal tier drafts across every matching active zone cell on the matrix,
+  // or returns O-D cell drafts unchanged.
+  function collectReviewEntries(draftManager) {
+    if (!draftManager) return [];
+
+    const { table, tenantCode, gridMode, filterValue } = getActiveGridContext();
+
+    if (gridMode === "ZONAL") {
+      const tierChanges = typeof draftManager.getPendingTierChanges === "function"
+        ? draftManager.getPendingTierChanges()
+        : [];
+      const createdTiers = typeof draftManager.getPendingCreatedTiers === "function"
+        ? draftManager.getPendingCreatedTiers()
+        : [];
+
+      if ((tierChanges.length === 0 && createdTiers.length === 0) || !table) {
+        return [];
+      }
+
+      const tierMap = new Map();
+      tierChanges.forEach(function (tierChange) {
+        const code = normalizeTierCode(tierChange.tierCode);
+        if (code) {
+          tierMap.set(code, {
+            ...tierChange,
+            actionType: tierChange.actionType || "GLOBAL_TIER"
+          });
+        }
+      });
+
+      const createdMap = new Map();
+      createdTiers.forEach(function (createdTier) {
+        const code = normalizeTierCode(createdTier.tierCode);
+        if (code) {
+          const entry = {
+            ...createdTier,
+            actionType: "TIER_CREATE"
+          };
+          createdMap.set(code, entry);
+          tierMap.set(code, entry);
+        }
+      });
+
+      const expanded = [];
+      const seenCoords = new Set();
+      const cells = Array.from(table.querySelectorAll("td.fare-cell-container"));
+      const cellByCoord = new Map();
+
+      cells.forEach(function (cell) {
+        const origin = cell.dataset.rowKey || "";
+        const destination = cell.dataset.colKey || "";
+        if (origin && destination) {
+          cellByCoord.set(origin + "::" + destination, cell);
+        }
+
+        if (cell.dataset.status !== "ACTIVE") return;
+
+        const cellTierCode = normalizeTierCode(cell.dataset.tierCode);
+        if (!cellTierCode) return;
+
+        const tierChange = tierMap.get(cellTierCode);
+        if (!tierChange) return;
+
+        seenCoords.add(origin + "::" + destination);
+        expanded.push({
+          gridMode: "ZONAL",
+          tenantCode: tenantCode,
+          product: filterValue || tierChange.product || "",
+          origin: origin,
+          destination: destination,
+          tierCode: cellTierCode,
+          tierName: tierChange.displayName || cellTierCode,
+          originalValue: cell.dataset.originalPrice ?? tierChange.originalValue,
+          newValue: tierChange.newValue,
+          actionType: tierChange.actionType || "GLOBAL_TIER"
+        });
+      });
+
+      createdMap.forEach(function (createdTier, code) {
+        if (!Array.isArray(createdTier.pairs)) return;
+
+        createdTier.pairs.forEach(function (pair) {
+          const origin = String(pair?.rowKey ?? pair?.origin ?? "").trim();
+          const destination = String(pair?.colKey ?? pair?.destination ?? "").trim();
+          if (!origin || !destination) return;
+
+          const coordKey = origin + "::" + destination;
+          if (seenCoords.has(coordKey)) return;
+
+          const matchingCell = cellByCoord.get(coordKey);
+          if (matchingCell && matchingCell.dataset.status !== "ACTIVE") return;
+
+          seenCoords.add(coordKey);
+          expanded.push({
+            gridMode: "ZONAL",
+            tenantCode: tenantCode,
+            product: filterValue || createdTier.product || "",
+            origin: origin,
+            destination: destination,
+            tierCode: code,
+            tierName: createdTier.displayName || code,
+            originalValue: matchingCell?.dataset.originalPrice ?? createdTier.originalValue,
+            newValue: createdTier.newValue,
+            actionType: "TIER_CREATE"
+          });
+        });
+      });
+
+      return expanded;
+    }
+
+    const odChanges = typeof draftManager.getPendingChanges === "function"
+      ? draftManager.getPendingChanges()
+      : [];
+
+    return odChanges.map(function (change) {
+      return {
+        ...change,
+        gridMode: "OD"
+      };
+    });
+  }
+
+  function syncReviewTableHeaders(isZonal) {
+    const headerCells = document.querySelectorAll("#rateReviewModal thead th");
+    if (headerCells.length !== 5) return;
+
+    const labels = isZonal ? ZONAL_HEADERS : OD_HEADERS;
+    labels.forEach(function (label, index) {
+      headerCells[index].textContent = label;
+    });
+  }
+
+  // Populate the review modal with all currently staged fare or tier changes.
+  function renderReviewTable(entries) {
     const tableBody = document.getElementById("rateReviewTableBody");
     const changeCount = document.getElementById("rateReviewChangeCount");
 
     if (!tableBody || !changeCount) return;
 
-    tableBody.replaceChildren();
-    changeCount.textContent = String(changes.length);
+    const { gridMode } = getActiveGridContext();
+    const isZonal = entries.length > 0
+      ? entries[0].gridMode === "ZONAL"
+      : gridMode === "ZONAL";
 
-    // Display an empty state when no changes are pending.
-    if (changes.length === 0) {
+    syncReviewTableHeaders(isZonal);
+    tableBody.replaceChildren();
+    changeCount.textContent = String(entries.length);
+
+    if (entries.length === 0) {
       const row = document.createElement("tr");
       const cell = document.createElement("td");
 
@@ -38,23 +208,29 @@
       return;
     }
 
-    // Create one comparison row for each staged change.
-    changes.forEach(function (change) {
+    entries.forEach(function (entry) {
       const row = document.createElement("tr");
 
-      const values = [
-        change.origin,
-        change.destination,
-        change.product,
-        formatPrice(change.originalValue ?? change.originalPrice),
-        formatPrice(change.newValue ?? change.newPrice)
-      ];
+      const values = isZonal
+        ? [
+            entry.product,
+            entry.origin,
+            entry.destination,
+            formatPrice(entry.originalValue ?? entry.originalPrice),
+            formatPrice(entry.newValue ?? entry.newPrice)
+          ]
+        : [
+            entry.origin,
+            entry.destination,
+            entry.product,
+            formatPrice(entry.originalValue ?? entry.originalPrice),
+            formatPrice(entry.newValue ?? entry.newPrice)
+          ];
 
       values.forEach(function (value, index) {
         const cell = document.createElement("td");
         cell.textContent = value ?? "";
 
-        // Highlight the proposed new fare.
         if (index === 4) {
           cell.classList.add(
             "table-warning",
@@ -72,7 +248,6 @@
     });
   }
 
-  // Display a submission error inside the review modal.
   function showModalError(message) {
     const errorBanner = document.getElementById("rateReviewError");
     if (!errorBanner) return;
@@ -81,7 +256,6 @@
     errorBanner.hidden = false;
   }
 
-  // Clear any previous submission error.
   function hideModalError() {
     const errorBanner = document.getElementById("rateReviewError");
     if (!errorBanner) return;
@@ -90,7 +264,6 @@
     errorBanner.hidden = true;
   }
 
-  // Display a feedback message using the existing fare grid feedback cards.
   function showGridFeedback(message, level) {
     const container = document.getElementById("grid-feedback-container");
     if (!container) return;
@@ -106,8 +279,6 @@
     });
   }
 
-  // Retrieve the CSRF token generated by Spring Security.
-  // The token must be included in POST requests to protected endpoints.
   function getCsrfHeaders() {
     const token = document.querySelector('meta[name="_csrf"]')?.content;
     const header = document.querySelector('meta[name="_csrf_header"]')?.content;
@@ -121,29 +292,63 @@
     return { [header]: token };
   }
 
-  // Convert staged frontend changes into FareChangeRequest objects.
-  // The backend expects a JSON array containing one request per changed fare.
-  function buildDraftPayload(changes) {
-    const table = document.querySelector(".fare-matrix-table");
+  // Convert staged frontend changes into backend FareChangeRequest objects.
+  function buildDraftPayload(entries) {
+    const { table, tenantCode, gridMode, filterValue } = getActiveGridContext();
 
     if (!table) {
       throw new Error("Fare grid is unavailable.");
     }
 
-    // Read the current tenant, grid mode, and selected origin.
-    const tenantCode = table.dataset.tenant;
-    const gridMode = table.dataset.gridMode;
-    const originIdentifier = table.dataset.filterValue;
+    if (gridMode === "ZONAL") {
+      if (!tenantCode || !filterValue) {
+        throw new Error("Valid Zonal tenant and ticket product context is required.");
+      }
 
-    // Inline fare editing currently supports O-D mode only.
+      if (entries.length === 0) {
+        throw new Error("No active zone cells were found for the pending rate tier changes.");
+      }
+
+      return entries.map(function (entry) {
+        const originIdentifier = (entry.origin || "").trim();
+        const destIdentifier = (entry.destination || "").trim();
+        const tierCode = normalizeTierCode(entry.tierCode);
+        const newPrice = Number(entry.newValue);
+
+        if (
+          !originIdentifier ||
+          !destIdentifier ||
+          !tierCode ||
+          !Number.isFinite(newPrice) ||
+          newPrice <= 0 ||
+          newPrice > 9999.99
+        ) {
+          throw new Error("A pending rate tier change contains invalid information.");
+        }
+
+        const actionType = entry.actionType === "TIER_CREATE" ? "TIER_CREATE" : "GLOBAL_TIER";
+
+        return {
+          tenantCode: tenantCode,
+          gridMode: "ZONAL",
+          originIdentifier: originIdentifier,
+          destIdentifier: destIdentifier,
+          productCode: filterValue,
+          newPrice: newPrice,
+          targetStatus: "ACTIVE",
+          actionType: actionType,
+          tierCode: tierCode
+        };
+      });
+    }
+
+    const originIdentifier = filterValue;
+
     if (!tenantCode || gridMode !== "OD" || !originIdentifier) {
       throw new Error("Valid O-D fare grid context is required.");
     }
 
-    return changes.map(function (change) {
-
-      // Locate the original grid cell using its unique draft key.
-      // This allows us to retrieve backend identifiers rather than UI labels.
+    return entries.map(function (change) {
       const cell = Array.from(
         table.querySelectorAll("td.fare-cell-container")
       ).find(function (candidate) {
@@ -159,7 +364,6 @@
       const productCode = cell.dataset.colKey;
       const newPrice = Number(change.newValue);
 
-      // Prevent invalid fare information from being submitted.
       if (
         !destIdentifier ||
         !productCode ||
@@ -171,7 +375,6 @@
         throw new Error("A pending fare contains invalid information.");
       }
 
-      // Match the fields defined in the backend FareChangeRequest DTO.
       return {
         tenantCode: tenantCode,
         gridMode: gridMode,
@@ -186,45 +389,40 @@
     });
   }
 
-  // Open the Bootstrap review modal and display the pending changes.
-  function openReviewModal(changes) {
+  function openReviewModal(entries) {
     const modalElement = document.getElementById("rateReviewModal");
     if (!modalElement || !window.bootstrap) return;
 
-    renderReviewTable(changes);
+    renderReviewTable(entries);
     hideModalError();
 
     const modal = window.bootstrap.Modal.getOrCreateInstance(modalElement);
     modal.show();
   }
 
-  // Submit pending changes to the backend and handle the server response.
   async function submitDrafts() {
     const confirmButton = document.getElementById("confirmRateChangesBtn");
     const draftManager = window.DraftStateManager;
 
     if (!confirmButton || !draftManager) return;
 
-    const changes = draftManager.getPendingChanges();
+    const entries = collectReviewEntries(draftManager);
 
-    if (changes.length === 0) {
+    if (entries.length === 0) {
       showModalError("There are no pending changes to save.");
       return;
     }
 
     hideModalError();
 
-    // Disable the button to prevent duplicate submissions.
     confirmButton.disabled = true;
 
     const originalLabel = confirmButton.innerHTML;
     confirmButton.textContent = "Saving drafts...";
 
     try {
-      // Build the request body using the current staged changes.
-      const payload = buildDraftPayload(changes);
+      const payload = buildDraftPayload(entries);
 
-      // Send the draft changes as JSON to the Spring Boot controller.
       const response = await fetch(DRAFT_ENDPOINT, {
         method: "POST",
         headers: {
@@ -236,45 +434,44 @@
         body: JSON.stringify({ changes: payload })
       });
 
-      // Treat non-success HTTP responses as failed submissions.
       if (!response.ok) {
+        let serverError = "";
+        try {
+          const errorBody = await response.json();
+          serverError = errorBody?.error || "";
+        } catch (_ignored) {
+          serverError = "";
+        }
         throw new Error(
-          "Draft submission failed (HTTP " + response.status + ")."
+          serverError || ("Draft submission failed (HTTP " + response.status + ").")
         );
       }
 
-      // Clear local drafts only after the backend confirms success.
       draftManager.discardAll();
 
-      // Persist feedback message across the page reload.
       sessionStorage.setItem(
         SAVED_FEEDBACK_KEY,
         "Fare drafts saved and staged for publishing."
       );
 
-      // Close the review modal before refreshing the grid.
       const modalElement = document.getElementById("rateReviewModal");
       if (modalElement && window.bootstrap) {
         window.bootstrap.Modal.getOrCreateInstance(modalElement).hide();
       }
 
-      // Refresh the rate grid from the server so staged cells render from PostgreSQL.
       window.location.reload();
 
     } catch (error) {
-      // Keep all staged changes so the user can retry the submission.
       showModalError(
         error.message || "Unable to save drafts. Please try again."
       );
 
     } finally {
-      // Restore the confirmation button regardless of the outcome.
       confirmButton.disabled = false;
       confirmButton.innerHTML = originalLabel;
     }
   }
 
-  // Register event handlers for opening the modal and saving drafts.
   function initializeRateReview() {
     const savedNotice = sessionStorage.getItem(SAVED_FEEDBACK_KEY);
     if (savedNotice) {
@@ -287,17 +484,14 @@
 
     if (saveButton) {
       saveButton.addEventListener("click", function () {
+        if (document.querySelector(".fare-inline-input.is-invalid, .rate-tier-price-input.is-invalid")) {
+          return;
+        }
 
-        // Do not open the review modal while a fare input is invalid.
-        if (document.querySelector(".fare-inline-input.is-invalid")) return;
+        const entries = collectReviewEntries(window.DraftStateManager);
+        if (entries.length === 0) return;
 
-        const changes = window.DraftStateManager
-          ? window.DraftStateManager.getPendingChanges()
-          : [];
-
-        if (changes.length === 0) return;
-
-        openReviewModal(changes);
+        openReviewModal(entries);
       });
     }
 
@@ -306,10 +500,21 @@
     }
   }
 
-  // Initialize once the DOM is ready.
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", initializeRateReview);
-  } else {
-    initializeRateReview();
+  // Initialize once the DOM is ready (skipped when imported in Node unit tests).
+  if (typeof document !== "undefined") {
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", initializeRateReview);
+    } else {
+      initializeRateReview();
+    }
+  }
+
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = {
+      collectReviewEntries,
+      syncReviewTableHeaders,
+      renderReviewTable,
+      buildDraftPayload
+    };
   }
 })();

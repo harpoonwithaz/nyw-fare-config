@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+
+<body>
+
+  <div th:fragment="rate-tier-modal" class="modal fade" id="rateTierManagerModal" tabindex="-1"
+    aria-labelledby="rateTierManagerModalLabel" aria-hidden="true" th:attr="data-next-tier-code=${gridView != null ? gridView.nextTierCode : 'TIER_A'},
+             data-next-tier-name=${gridView != null ? gridView.nextTierDisplayName : 'Tier A'}">
+
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+      <div class="modal-content">
+
+        <div class="modal-header">
+          <div>
+            <h5 class="modal-title fw-bold" id="rateTierManagerModalLabel">
+              <i class="bi bi-layers me-2"></i>Manage Rate Tiers
+            </h5>
+            <p class="text-muted small mb-0 mt-1">
+              Edit zonal rate tiers locally to preview draft prices across all linked zone pairs on the matrix.
+            </p>
+          </div>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+
+        <div class="modal-body">
+
+          <div id="rateTierModalFeedback" class="mb-3" hidden>
+            <div th:replace="~{fragments/feedback-card :: feedback-card('', 'danger')}"></div>
+          </div>
+
+          <div class="alert alert-info d-flex flex-wrap align-items-center justify-content-between gap-2" role="status"
+            th:if="${gridView != null and !#lists.isEmpty(gridView.rateTiers)}">
+            <div class="d-flex align-items-center gap-2">
+              <i class="bi bi-info-circle"></i>
+              <span>
+                Showing
+                <strong th:text="${gridView != null ? #lists.size(gridView.rateTiers) : 0}">0</strong>
+                active rate tier(s) for
+                <strong th:text="${tenantContext.selectedTenant?.displayName}">Tenant</strong>
+              </span>
+            </div>
+            <div class="d-flex align-items-center gap-2">
+              <span class="badge bg-primary-subtle text-primary border border-primary-subtle"
+                th:text="${tenantContext.secondaryFilter}">PRODUCT</span>
+              <span th:if="${tenantContext.selectedDate != null}" class="badge bg-light text-secondary border"
+                th:text="${tenantContext.selectedDate}">2026-11-26</span>
+            </div>
+          </div>
+
+          <div th:if="${gridView == null or #lists.isEmpty(gridView.rateTiers)}"
+            class="alert alert-warning d-flex align-items-center gap-2 mb-0" role="alert">
+            <i class="bi bi-exclamation-triangle-fill"></i>
+            <span>No active rate tiers found for this product and date.</span>
+          </div>
+
+          <div th:unless="${gridView == null or #lists.isEmpty(gridView.rateTiers)}">
+            <div class="table-responsive">
+              <table class="table table-bordered table-hover align-middle mb-0 rate-tier-table">
+                <thead class="table-light">
+                  <tr>
+                    <th scope="col" style="width: 20%;">Tier</th>
+                    <th scope="col" class="text-center" style="width: 22%;">Linked Zone Cells</th>
+                    <th scope="col" style="width: 24%;">Base Rate</th>
+                    <th scope="col" class="text-end" style="width: 34%;">Draft Rate</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr th:each="tier : ${gridView.rateTiers}" th:attr="data-tier-code=${tier.tierCode}">
+                    <td class="tier-color-cell fw-semibold text-dark" th:attr="data-tier-code=${tier.tierCode}"
+                      th:text="${tier.displayName}">Tier A</td>
+
+                    <td class="text-center text-nowrap">
+                      <span class="badge rounded-pill bg-secondary-subtle text-secondary border border-secondary-subtle"
+                        th:text="${tier.linkedPairCount == 1 ? '1 cell' : tier.linkedPairCount + ' cells'}">
+                        0 cells
+                      </span>
+                    </td>
+
+                    <td class="rate-tier-rate-cell ps-3" th:classappend="${tier.hasPendingDraft} ? 'cell-staged'">
+                      <span th:if="${tier.hasPendingDraft}" class="fare-cell-staged-dot"
+                        title="Staged draft (pending publish)"></span>
+                      <span class="fw-bold font-monospace text-dark" th:text="${tier.formattedPrice}">$0.00</span>
+                    </td>
+
+                    <td class="rate-tier-update-cell">
+                      <div class="d-flex flex-column align-items-end">
+                        <div class="input-group input-group-sm" style="max-width: 190px;">
+                          <span class="input-group-text font-monospace">$</span>
+                          <input type="number" step="0.01" inputmode="decimal"
+                            class="form-control font-monospace fw-bold text-end rate-tier-price-input"
+                            th:value="${tier.price}" th:attr="data-tier-code=${tier.tierCode},
+                                     data-tier-name=${tier.displayName},
+                                     data-original-price=${tier.price},
+                                     data-value=${tier.price},
+                                     data-affected-count=${tier.linkedPairCount},
+                                     aria-label=${'Draft rate for ' + tier.displayName}">
+                        </div>
+                        <span class="fare-cell-feedback rate-tier-input-feedback" hidden></span>
+                      </div>
+                    </td>
+                  </tr>
+                </tbody>
+              <tfoot class="rate-tier-add-footer">
+                <tr>
+                  <td colspan="4" class="p-0">
+                    <button type="button"
+                      class="btn btn-link text-decoration-none w-100 py-2 fw-semibold rate-tier-add-row-btn collapsed"
+                      id="toggleCreateTierBtn"
+                      data-bs-toggle="collapse" data-bs-target="#createRateTierCollapse"
+                      aria-expanded="false" aria-controls="createRateTierCollapse">
+                      <i class="bi bi-plus-lg me-1"></i>
+                      <span>Add New Rate Tier</span>
+                      <span class="text-muted fw-normal small ms-1"
+                        th:text="'(' + ${gridView.nextTierDisplayName} + ')'">(Tier K)</span>
+                    </button>
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+
+          <th:block th:unless="${gridView == null or #lists.isEmpty(gridView.rateTiers)}">
+            <div class="collapse mt-2" id="createRateTierCollapse">
+                <div id="createRateTierSection" class="border rounded bg-light-subtle p-3">
+                  <div class="d-flex align-items-center justify-content-between mb-2">
+                    <span class="small fw-semibold text-uppercase text-secondary">
+                      Create &amp; Assign New Rate Tier
+                    </span>
+                    <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" id="closeCreateTierBtn"
+                      data-bs-toggle="collapse" data-bs-target="#createRateTierCollapse"
+                      aria-label="Close new rate tier editor" title="Close">
+                      <i class="bi bi-x-lg"></i>
+                    </button>
+                  </div>
+                  <div class="row g-2 align-items-end">
+                    <div class="col-md-3">
+                      <label for="newTierTargetSelect" class="form-label small fw-semibold text-secondary mb-1">Target
+                        Tier</label>
+                      <select id="newTierTargetSelect" class="form-select form-select-sm">
+                        <option value="__NEW__" th:text="'Create ' + ${gridView.nextTierDisplayName}">Create Tier D
+                        </option>
+                      </select>
+                    </div>
+                    <div class="col-md-2">
+                      <label for="newTierOriginZone" class="form-label small fw-semibold text-secondary mb-1">Origin
+                        Zone</label>
+                      <select id="newTierOriginZone" class="form-select form-select-sm">
+                        <option value="">Select Origin</option>
+                        <option th:each="zone : ${gridView.rowHeaders}" th:value="${zone.code}"
+                          th:text="${zone.displayName}"></option>
+                      </select>
+                    </div>
+                    <div class="col-md-2">
+                      <label for="newTierDestZone" class="form-label small fw-semibold text-secondary mb-1">Dest
+                        Zone</label>
+                      <select id="newTierDestZone" class="form-select form-select-sm">
+                        <option value="">Select Dest</option>
+                        <option th:each="zone : ${gridView.columnHeaders}" th:value="${zone.code}"
+                          th:text="${zone.displayName}"></option>
+                      </select>
+                    </div>
+                    <div class="col-md-3">
+                      <label for="newTierPriceInput"
+                        class="form-label small fw-semibold text-secondary mb-1">Rate</label>
+                      <div class="input-group input-group-sm">
+                        <span class="input-group-text font-monospace">$</span>
+                        <input type="number" step="0.01" inputmode="decimal" id="newTierPriceInput"
+                          class="form-control font-monospace fw-bold text-end" placeholder="0.00"
+                          aria-label="New rate tier price">
+                      </div>
+                    </div>
+                    <div class="col-md-2 d-grid">
+                      <button type="button" class="btn btn-outline-primary btn-sm" id="addNewRateTierBtn">
+                        <i class="bi bi-plus-lg me-1"></i>Assign
+                      </button>
+                    </div>
+                  </div>
+                  <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-2">
+                    <div class="form-check mb-0">
+                      <input class="form-check-input" type="checkbox" id="newTierSymmetricCheck" checked>
+                      <label class="form-check-label small text-secondary" for="newTierSymmetricCheck">
+                        Apply symmetrically (Origin &harr; Dest)
+                      </label>
+                    </div>
+                    <span id="newTierInlineFeedback" class="fare-cell-feedback mb-0" hidden></span>
+                  </div>
+                </div>
+              </div>
+            </th:block>
+          </div>
+
+        </div>
+
+        <div class="modal-footer flex-wrap gap-2">
+          <p class="text-muted small mb-0 me-auto">
+            Edits apply locally as grid drafts (<strong id="modalChangesCounter">0</strong> active). Use
+            <strong>Save Rate Changes</strong> on the main toolbar to review and persist drafts.
+          </p>
+          <button type="button" class="btn btn-primary btn-sm" id="applyRateTierDraftsBtn">
+            <i class="bi bi-check2 me-1"></i>Apply Drafts
+          </button>
+        </div>
+
+      </div>
+    </div>
+  </div>
+
+</body>
+
+</html>
