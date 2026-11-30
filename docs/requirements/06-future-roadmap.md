@@ -1,23 +1,21 @@
 ## Future Enhancements, Scope Decisions & Known Limitations
 
 ::: {.it3-added}
-
-In **Iteration 3 (v3.0)**, the team completed the core end-to-end fare configuration lifecycle, promoting the Iteration 2 backlog items for live Caracal REST API integration (`Stories 1.15`, `2.1`, `2.6b`, `3.4–3.6`, `5.2–5.4`), Zonal rate tier inspection and creation (`Stories 2.3a`, `2.3b`, `2.4a`), permanent product phase-outs (`Story 3.2`), and expanded multi-day/holiday service alert schedules (`Story 4.4`) into their respective Epic specification sections.
+In **Iteration 3 (v3.0)**, the team completed the core end-to-end fare configuration lifecycle, promoting the Iteration 2 backlog items for live Caracal REST API integration (`Stories 1.15`, `2.1`, `2.6b`, `3.4-3.6`, `5.2-5.4`), Zonal rate tier inspection and creation (`Stories 2.3a`, `2.3b`, `2.4a`), permanent product phase-outs (`Story 3.2`), and expanded multi-day/holiday service alert schedules (`Story 4.4`) into their respective Epic specification sections.
 
 Because Iteration 3 concludes the initial project release, this section documents:
 
 1. **Agile Scope Decisions:** Features refined, deferred, or removed based on client review discussions and sprint prioritization.
 2. **Post-Iteration 3 Product Backlog:** Future enhancements recommended for subsequent development phases.
 3. **Known Technical & Platform Limitations:** Architectural boundaries and environment constraints documented for system handoff.
-
 :::
-
----
 
 ### 1. Iteration 3 Agile Scope Evolution & Completed Promotions
 
+::: {.it3-added}
 During Iteration 3, the team prioritized delivering a complete, end-to-end production workflow for Origin-Destination (`NYW_SANDBOX`) tenants, from live fare hydration and local staging through baseline discrepancy validation and `CLIENT_SERVICES` catalog publication, while scoping Zonal (`METRA`) capabilities cleanly around available platform endpoints and sprint capacity:
 
+<<<<<<< HEAD
 - <span class="it3-added">**Promoted & Delivered in Iteration 3 (Moved to Epics 1–5):**</span>
   - **Epic 1:** Authenticated operator identity propagation (`X-Actor` header) across outbound Caracal REST requests (`Story 1.15`).
   - **Epic 2:** Live matrix hydration via `price-simulate` with a pricing date (`at`) selector, live Zonal hydration (with backend `FARE_CLASS` support defaulting to `FULL`), deterministic rate-tier color indicators, symmetric rate tier inspection and new tier creation (`Stories 2.1`, `2.3a`, `2.3b`, `2.4a`), and batch matrix dispatch to `od-matrix-set` (`Story 2.6b`).
@@ -27,15 +25,24 @@ During Iteration 3, the team prioritized delivering a complete, end-to-end produ
 - <span class="it2-removed">~~**Removed from Scope per Client Feedback:**~~</span>
   - <span class="it2-removed">~~**Story 1.14 — Google OAuth2 SSO Login (`3 pts`):** Excluded to concentrate engineering capacity on core pricing, availability, validation, and publishing workflows.~~</span>
   - <span class="it2-removed">~~**Story 4.6 — Live TVM Kiosk Canvas Preview (`3 pts`):** Removed per client guidance in favor of clear bilingual message authoring, configurable button labels, and accurate schedule triggers.~~</span>
+=======
+**Promoted & Delivered in Iteration 3 (Moved to Epics 1-5):**
+- **Epic 1:** Authenticated operator identity propagation (`X-Actor` header) across outbound Caracal REST requests (`Story 1.15`).
+- **Epic 2:** Live matrix hydration via `price-simulate` with a pricing date (`at`) selector, live Zonal hydration with `FARE_CLASS` (`FULL` / `REDUCED`) filtering, deterministic rate-tier color indicators, symmetric rate tier inspection and new tier creation (`Stories 2.1`, `2.3a`, `2.3b`, `2.4a`), and batch matrix dispatch to `od-matrix-set` (`Story 2.6b`).
+- **Epic 3:** Permanent product phase-out lifecycle persistence with `CLIENT_SERVICES` guardrails (`Story 3.2`), live Caracal API synchronization for `rate-assignment-update` and `when-condition-create` (`Story 3.4`), expanded automated verification tests (`Story 3.5`), and operational availability documentation (`Story 3.6`).
+- **Epic 4:** Expanded multi-day, weekday/weekend, and holiday service alert schedules (`Story 4.4`).
+- **Epic 5:** Baseline discrepancy validation against the NY Waterway reference dataset (`Story 5.2`), `CLIENT_SERVICES`-gated catalog publication via `catalog-publish` (`Story 5.3`), and read-only Audit Log and Publication History views (`Story 5.4`).
+>>>>>>> aaa915f10caacc11db134a7d38591e6edbc56d33
 
----
+<span class="it2-removed">~~**Removed from Scope per Client Feedback:**~~</span>
+<span class="it2-removed">~~**Story 1.14 - Google OAuth2 SSO Login (`3 pts`):** Excluded to concentrate engineering capacity on core pricing, availability, validation, and publishing workflows.~~</span>
+<span class="it2-removed">~~**Story 4.6 - Live TVM Kiosk Canvas Preview (`3 pts`):** Removed per client guidance in favor of clear bilingual message authoring, configurable button labels, and accurate schedule triggers.~~</span>
+:::
 
 ### 2. Future Enhancements (Post-Iteration 3 Backlog)
 
 ::: {.it3-added}
-
 #### Epic 1: Authentication & Enterprise Identity
-
 - **Enterprise OAuth2 / SSO Integration:** Re-introduce third-party identity provider login (such as Google OAuth2) if transit agency operators require centralized single sign-on in production.
 - **Granular Tenant-Scoped Permissions:** Extend the current two-role model (`OPERATOR` and `CLIENT_SERVICES`) to support tenant-specific operator assignments and read-only auditor accounts.
 
@@ -50,19 +57,18 @@ During Iteration 3, the team prioritized delivering a complete, end-to-end produ
 - **Asymmetric Zone-Pair Pricing & Cell-Level Zonal Availability:** Zonal edits currently enforce directional symmetry ($A \leftrightarrow B$) and delegate `NOT_SOLD` availability toggles to Epic 3. Future iterations can support asymmetric directional overrides or cell-level availability flags if required by future Zonal tenants.
 
 #### Epic 3: Advanced Ticket Availability & Device-Level Controls
+- **Route-Specific & Temporal Condition Sandbox Catalog Publishing:** Extend sandbox catalog publication (`AvailabilityPublicationService`) beyond base terminal-wide (`ALL`) rate-assignment toggles to automatically dispatch `ORIGIN->DEST` route overrides, `TemporalCondition` schedules (`when-condition-create`), and permanent product phase-outs to Caracal.
+- **Sales-Channel & Device-Level Availability Granularity:** Support per-channel availability overrides (differentiating `UNATTENDED` TVMs, mobile ticketing apps, and staffed ticket windows) rather than evaluating availability against a single default sales channel.
+- **Cell-Level Zonal Availability Overrides:** Enable Zonal (`METRA`) operators to toggle `NOT_SOLD` availability per `(ORIGIN_ZONE, DEST_ZONE)` pair in addition to station-level availability rules.
 
 #### Epic 4: Extended Service Alert Workflows & Multi-Locale Expansion
 
 #### Epic 5: Multi-Tenant Reference Baselines & Cross-Epic Guardrails
-
 :::
-
----
 
 ### 3. Known Technical & Platform Limitations
 
 ::: {.it3-added}
-
 The following architectural boundaries and environment constraints were identified during Iteration 3 integration and are documented for ongoing system maintenance:
 
 1. **No Bulk Matrix Read Endpoint in Caracal:** Caracal does not expose an endpoint to retrieve an entire O-D or Zonal price matrix in a single call. Hydrating a grid requires inspecting rate-table metadata and fanning out cell-level `POST /functions/price-simulate` requests, which executes sequentially per terminal load. Parallelizing simulation calls in the service layer using multi-threading will significantly reduce load times on large networks.
