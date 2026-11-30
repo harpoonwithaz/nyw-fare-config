@@ -38,7 +38,7 @@
             </div>
 
             <form th:action="${alert == null} ? @{/fares/alerts} : @{/fares/alerts/{id}(id=${alert.id})}"
-                method="post" th:object="${form}">
+                method="post" th:object="${form}" id="alertForm">
                 <!-- Which client this form belongs to; saving is refused if the session has switched since -->
                 <input type="hidden" name="tenantCode" th:value="${tenantCode}">
 
@@ -96,16 +96,53 @@
                         <div class="card mb-4">
                             <div class="card-header fw-semibold">When it shows</div>
                             <div class="card-body">
+                                <!-- Story 4.4: the alert shows when any rule below matches. The rider can still buy. -->
                                 <div class="mb-3">
-                                    <label for="triggerType" class="form-label">Trigger</label>
-                                    <select id="triggerType" th:field="*{triggerType}" class="form-select">
-                                        <option th:each="t : ${triggerTypes}" th:value="${t}" th:text="${t.label}">Weekends</option>
-                                    </select>
+                                    <div class="form-label mb-1">Route does not run on</div>
+                                    <!-- Marker so unticking every day posts an empty list instead of keeping the default -->
+                                    <input type="hidden" name="_closedDays" value="on">
+                                    <div class="d-flex flex-wrap gap-2">
+                                        <div th:each="day : ${weekDays}" class="form-check form-check-inline me-0">
+                                            <input class="form-check-input" type="checkbox" name="closedDays"
+                                                th:id="${'day-' + day}" th:value="${day}"
+                                                th:checked="${form.closedDays.contains(day)}">
+                                            <label class="form-check-label" th:for="${'day-' + day}"
+                                                th:text="${#strings.substring(#strings.capitalize(#strings.toLowerCase(day.name())), 0, 3)}">Mon</label>
+                                        </div>
+                                    </div>
+                                    <div class="mt-1">
+                                        <button type="button" class="btn btn-link btn-sm p-0 me-2" data-days="SATURDAY,SUNDAY">Weekends</button>
+                                        <button type="button" class="btn btn-link btn-sm p-0 me-2" data-days="MONDAY,TUESDAY,WEDNESDAY,THURSDAY,FRIDAY">Weekdays</button>
+                                        <button type="button" class="btn btn-link btn-sm p-0" data-days="">Clear</button>
+                                    </div>
                                 </div>
                                 <div class="mb-3">
-                                    <label for="startDate" class="form-label">Start date</label>
-                                    <input type="date" id="startDate" th:field="*{startDate}" class="form-control">
-                                    <div class="form-text">Only used for "Before the start date".</div>
+                                    <label for="serviceStart" class="form-label">Service hours</label>
+                                    <div class="d-flex align-items-center gap-2">
+                                        <input type="time" id="serviceStart" th:field="*{serviceStart}" class="form-control">
+                                        <span>to</span>
+                                        <input type="time" id="serviceEnd" th:field="*{serviceEnd}" class="form-control" aria-label="Service hours end">
+                                    </div>
+                                    <div class="form-text">Outside these hours the alert names the next departure. Leave blank for no hours rule.</div>
+                                </div>
+                                <div class="form-check mb-3">
+                                    <input type="hidden" name="_showOnHolidays" value="on">
+                                    <input class="form-check-input" type="checkbox" id="showOnHolidays" name="showOnHolidays" value="true"
+                                        th:checked="${form.showOnHolidays}">
+                                    <label class="form-check-label" for="showOnHolidays">Show on holidays</label>
+                                    <a th:href="@{/fares/alerts/holidays}" class="small ms-1" target="_blank">Holiday list</a>
+                                </div>
+                                <div class="row g-2 mb-3">
+                                    <div class="col-6">
+                                        <label for="startDate" class="form-label">Start date</label>
+                                        <input type="date" id="startDate" th:field="*{startDate}" class="form-control">
+                                        <div class="form-text">Shows before this date.</div>
+                                    </div>
+                                    <div class="col-6">
+                                        <label for="endDate" class="form-label">End date</label>
+                                        <input type="date" id="endDate" th:field="*{endDate}" class="form-control">
+                                        <div class="form-text">Stops showing after this date.</div>
+                                    </div>
                                 </div>
                                 <div>
                                     <label for="productCode" class="form-label">Ticket</label>
@@ -118,6 +155,23 @@
                                             th:value="${form.productCode}" th:text="${form.productCode + ' (not in catalog)'}">OLD</option>
                                     </select>
                                 </div>
+                            </div>
+                        </div>
+
+                        <!-- Story 4.8: what riders will see over the next 14 days, from the fields as typed -->
+                        <div class="card mb-4" id="previewCard" th:attr="data-url=@{/fares/alerts/preview}">
+                            <div class="card-header fw-semibold">When will this show?</div>
+                            <div class="card-body">
+                                <div id="previewDays" class="d-flex flex-wrap gap-1 mb-2"></div>
+                                <div class="small text-muted mb-3">
+                                    <span class="badge text-bg-danger">Shows</span> all day
+                                    <span class="badge text-bg-warning ms-2">Hours</span> outside service hours
+                                    <span class="badge text-bg-light border ms-2">No</span> no alert
+                                </div>
+                                <label for="testAt" class="form-label small mb-1">Test a date and time (<span th:text="${zone}">America/New_York</span>)</label>
+                                <input type="datetime-local" id="testAt" class="form-control form-control-sm">
+                                <div id="testResult" class="small mt-2"></div>
+                                <div id="previewErrors" class="small text-danger mt-2"></div>
                             </div>
                         </div>
 
@@ -182,17 +236,77 @@
         // Suggested continue label follows the trigger, shown for each of the tenant's languages that has one
         const languages = /*[[${languages}]]*/ ["en"];
         const suggestions = /*[[${suggestions}]]*/ {};
-        const trigger = document.getElementById("triggerType");
         const suggestion = document.getElementById("useSuggestion");
-        const suggestedFor = function () { return suggestions[trigger.value] || {}; };
+        const dayBoxes = Array.from(document.querySelectorAll("input[name=closedDays]"));
+        // Same choice as AlertSchedule.Rules.trigger(): a start date on its own is a promo ("Buy now")
+        const currentTrigger = function () {
+            if (document.getElementById("serviceStart").value) { return "OUTSIDE_SERVICE_HOURS"; }
+            const onlyStart = document.getElementById("startDate").value
+                && !dayBoxes.some(function (box) { return box.checked; })
+                && !document.getElementById("showOnHolidays").checked;
+            return onlyStart ? "BEFORE_START_DATE" : "WEEKENDS";
+        };
+        const suggestedFor = function () { return suggestions[currentTrigger()] || {}; };
         const showSuggestion = function () {
             const byLanguage = suggestedFor();
             const text = languages.map(function (lang) { return byLanguage[lang]; }).filter(Boolean).join(" / ");
             suggestion.textContent = text;
             suggestion.parentElement.hidden = text === "";
         };
-        trigger.addEventListener("change", showSuggestion);
+        document.getElementById("alertForm").addEventListener("change", showSuggestion);
         showSuggestion();
+
+        // Weekends / Weekdays / Clear presets for the day boxes
+        document.querySelectorAll("button[data-days]").forEach(function (button) {
+            button.addEventListener("click", function () {
+                const days = button.dataset.days ? button.dataset.days.split(",") : [];
+                dayBoxes.forEach(function (box) { box.checked = days.indexOf(box.value) >= 0; });
+                dayBoxes[0].dispatchEvent(new Event("change", { bubbles: true }));
+            });
+        });
+
+        // Preview: posts the form as it is now and draws the next 14 days (Story 4.8)
+        const alertForm = document.getElementById("alertForm");
+        const previewCard = document.getElementById("previewCard");
+        const testAt = document.getElementById("testAt");
+        const refreshPreview = function () {
+            const data = new FormData(alertForm);
+            data.delete("routeKeys");
+            if (testAt.value) { data.append("testAt", testAt.value); }
+            fetch(previewCard.dataset.url, { method: "POST", body: data, headers: { "Accept": "application/json" } })
+                .then(function (response) { return response.json(); })
+                .then(function (result) {
+                    const box = document.getElementById("previewDays");
+                    box.innerHTML = "";
+                    result.days.forEach(function (day) {
+                        const badge = document.createElement("span");
+                        badge.className = "badge " + (day.status === "ALL_DAY" ? "text-bg-danger"
+                            : day.status === "PART_DAY" ? "text-bg-warning" : "text-bg-light border");
+                        badge.textContent = day.label;
+                        box.appendChild(badge);
+                    });
+                    const out = document.getElementById("testResult");
+                    if (result.test) {
+                        out.textContent = result.test.shows
+                            ? "Alert shows: " + result.test.reason + (result.test.note ? ". " + result.test.note + "." : ".")
+                            : "No alert: " + result.test.reason + ".";
+                        out.className = "small mt-2 " + (result.test.shows ? "text-danger" : "text-success");
+                    } else {
+                        out.textContent = "";
+                    }
+                    document.getElementById("previewErrors").textContent = result.errors.join(" ");
+                })
+                .catch(function () {
+                    document.getElementById("previewErrors").textContent = "Preview is not available right now.";
+                });
+        };
+        alertForm.addEventListener("change", function (event) {
+            if (event.target.name !== "routeKeys" && !event.target.dataset.selectGroup && event.target.id !== "selectAllRoutes") {
+                refreshPreview();
+            }
+        });
+        testAt.addEventListener("change", refreshPreview);
+        refreshPreview();
 
         // Fills each language's continue box, then selects the [placeholder] in the first one to type over it
         suggestion.addEventListener("click", function () {

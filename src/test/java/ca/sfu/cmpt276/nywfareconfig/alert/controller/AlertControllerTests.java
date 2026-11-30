@@ -170,7 +170,6 @@ class AlertControllerTests {
     void validAlertIsSavedAsDraft() throws Exception {
         mockMvc.perform(inTenant(post("/fares/alerts"), OPERATOR)
                 .param("routeKeys", ROUTE)
-                .param("triggerType", "WEEKENDS")
                 .param("texts[en].message", "No weekend service")
                 .param("texts[es].message", "Sin servicio el fin de semana"))
             .andExpect(status().is3xxRedirection())
@@ -184,8 +183,7 @@ class AlertControllerTests {
     @Test
     void missingEnglishMessageShowsError() throws Exception {
         mockMvc.perform(inTenant(post("/fares/alerts"), OPERATOR)
-                .param("routeKeys", ROUTE)
-                .param("triggerType", "WEEKENDS"))
+                .param("routeKeys", ROUTE))
             .andExpect(status().isOk())
             .andExpect(view().name("alerts/form"))
             .andExpect(content().string(containsString("Message in English is required.")));
@@ -197,7 +195,6 @@ class AlertControllerTests {
     void messageOver200CharactersIsRejected() throws Exception {
         mockMvc.perform(inTenant(post("/fares/alerts"), OPERATOR)
                 .param("routeKeys", ROUTE)
-                .param("triggerType", "WEEKENDS")
                 .param("texts[en].message", "x".repeat(201)))
             .andExpect(status().isOk())
             .andExpect(content().string(containsString("Message must be 200 characters or fewer.")));
@@ -237,7 +234,6 @@ class AlertControllerTests {
 
         mockMvc.perform(inTenant(post("/fares/alerts/" + saved.getId()), OPERATOR)
                 .param("routeKeys", ROUTE)
-                .param("triggerType", "WEEKENDS")
                 .param("productCode", "OLD_PASS")
                 .param("texts[en].message", "Retired ticket, new wording"))
             .andExpect(status().is3xxRedirection());
@@ -320,7 +316,6 @@ class AlertControllerTests {
     void blankLabelsFallBackToDefaults() throws Exception {
         mockMvc.perform(inTenant(post("/fares/alerts"), OPERATOR)
                 .param("routeKeys", ROUTE)
-                .param("triggerType", "WEEKENDS")
                 .param("texts[en].message", "Default labels")
                 .param("texts[en].confirmLabel", "  "))
             .andExpect(status().is3xxRedirection());
@@ -336,7 +331,6 @@ class AlertControllerTests {
     void typedLabelsAreKept() throws Exception {
         mockMvc.perform(inTenant(post("/fares/alerts"), OPERATOR)
                 .param("routeKeys", ROUTE)
-                .param("triggerType", "WEEKENDS")
                 .param("texts[en].message", "Custom labels")
                 .param("texts[en].confirmLabel", "Buy for Monday")
                 .param("texts[es].confirmLabel", "Comprar el lunes"))
@@ -431,7 +425,6 @@ class AlertControllerTests {
         mockMvc.perform(post("/fares/alerts").session(session).cookie(cookie).with(user(OPERATOR)).with(csrf())
                 .param("tenantCode", "METRA")
                 .param("routeKeys", ROUTE)
-                .param("triggerType", "WEEKENDS")
                 .param("texts[en].message", "Wrong client"))
             .andExpect(status().is3xxRedirection())
             .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.flash()
@@ -512,7 +505,6 @@ class AlertControllerTests {
         // Editing a live alert creates a draft copy that points back to it
         mockMvc.perform(inTenant(post("/fares/alerts/" + live.getId()), OPERATOR)
                 .param("routeKeys", ROUTE)
-                .param("triggerType", "WEEKENDS")
                 .param("texts[en].message", "New wording"))
             .andExpect(status().is3xxRedirection());
         ServiceAlert replacement = alertService.list(TENANT, "New wording", null, null).get(0);

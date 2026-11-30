@@ -22,6 +22,8 @@
 
 ### Epic 4: Service Alerts & Pre-Purchase Notices
 
+<span class="it3-added">All of the Epic 4 items below were finished in Iteration 3. Full stories, tests and velocity are in the Epic 4 section (Stories 4.4, 4.5 and 4.7 to 4.12).</span>
+
 - <span class="it2-modified">**Story 4.4: Configurable Alert Schedule (`5 pts`).** *(Moved from Iteration 2, rewritten after client feedback)* Replace the Weekends trigger with day-of-week, service-hour, and holiday rules. The alert names the next valid time, and the rider can still buy.</span>
 - <span class="it2-modified">**Story 4.5: Suggested and Default Button Labels (`1 pt`).** *(Rest of Iteration 2 story)* Suggest "Buy for [Day]" labels and fall back to Continue / Cancel when blank.</span>
 - <span class="it2-added">**Story 4.7: Tenant Holiday Calendar (`2 pts`).** Define one-time and recurring holidays once per tenant, reused by every alert.</span>

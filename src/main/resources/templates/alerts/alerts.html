@@ -28,9 +28,17 @@
                     <h1 class="h3 mb-1">Service Alerts</h1>
                     <p class="text-muted mb-0">Warnings shown before purchase when a route isn't running.</p>
                 </div>
-                <a th:if="${tenantContext.selectedTenant != null}" th:href="@{/fares/alerts/new}" class="btn btn-primary">
-                    <i class="bi bi-plus-lg me-1"></i> New alert
-                </a>
+                <div th:if="${tenantContext.selectedTenant != null}" class="d-flex gap-2">
+                    <a th:href="@{/fares/alerts/now}" class="btn btn-outline-secondary">
+                        <i class="bi bi-broadcast me-1"></i> Showing now
+                    </a>
+                    <a th:href="@{/fares/alerts/holidays}" class="btn btn-outline-secondary">
+                        <i class="bi bi-calendar-event me-1"></i> Holidays
+                    </a>
+                    <a th:href="@{/fares/alerts/new}" class="btn btn-primary">
+                        <i class="bi bi-plus-lg me-1"></i> New alert
+                    </a>
+                </div>
             </div>
 
             <!-- Result of the last save/delete/archive -->
@@ -47,22 +55,23 @@
             </th:block>
 
             <th:block th:if="${tenantContext.selectedTenant != null}">
+                <!-- Status tabs (Story 4.9 adds the Archived tab); each keeps the other filters -->
+                <ul class="nav nav-tabs mb-3">
+                    <li class="nav-item" th:each="tab : ${ {'', 'DRAFT', 'ACTIVE', 'ARCHIVED'} }">
+                        <a class="nav-link" th:classappend="${(status == null ? '' : status) == tab} ? 'active'"
+                            th:href="@{/fares/alerts(status=${tab}, search=${search}, route=${route})}"
+                            th:text="${tab == '' ? 'All' : (tab == 'DRAFT' ? 'Drafts' : (tab == 'ACTIVE' ? 'Active' : 'Archived'))}">All</a>
+                    </li>
+                </ul>
+
                 <!-- Filters use GET so the search stays in the URL -->
                 <form th:action="@{/fares/alerts}" method="get" class="row g-2 mb-3">
-                    <div class="col-md-5">
+                    <div class="col-md-8">
                         <label for="search" class="visually-hidden">Search</label>
                         <input type="search" id="search" name="search" class="form-control"
                             placeholder="Search message text" th:value="${search}">
                     </div>
-                    <div class="col-md-3">
-                        <label for="status" class="visually-hidden">Status</label>
-                        <select id="status" name="status" class="form-select">
-                            <option value="">All statuses</option>
-                            <option value="DRAFT" th:selected="${status == 'DRAFT'}">Draft</option>
-                            <option value="ACTIVE" th:selected="${status == 'ACTIVE'}">Active</option>
-                            <option value="ARCHIVED" th:selected="${status == 'ARCHIVED'}">Archived</option>
-                        </select>
-                    </div>
+                    <input type="hidden" name="status" th:value="${status}">
                     <div class="col-md-3">
                         <label for="route" class="visually-hidden">Route</label>
                         <select id="route" name="route" class="form-select">
@@ -89,7 +98,7 @@
                                 <th scope="col">Message</th>
                                 <th scope="col">Routes</th>
                                 <th scope="col">Ticket</th>
-                                <th scope="col">Trigger</th>
+                                <th scope="col">When it shows</th>
                                 <th scope="col">Languages</th>
                                 <th scope="col">Status</th>
                                 <th scope="col" class="text-end">Actions</th>
@@ -118,11 +127,7 @@
                                     </details>
                                 </td>
                                 <td class="small" th:text="${#strings.isEmpty(alert.productCode)} ? 'All tickets' : ${alert.productCode}">All tickets</td>
-                                <td class="small">
-                                    <span th:text="${alert.triggerType?.label}">Weekends</span>
-                                    <span th:if="${alert.startDate != null}" class="text-muted"
-                                        th:text="${#temporals.format(alert.startDate, 'MMM d, yyyy')}">Nov 16, 2026</span>
-                                </td>
+                                <td class="small" style="min-width: 160px; max-width: 240px;" th:text="${schedules.get(alert.id)}">Closed Sat, Sun</td>
                                 <td>
                                     <!-- One badge per client language: green has a message, yellow is missing one -->
                                     <span th:each="lang : ${languages}"
@@ -134,17 +139,36 @@
                                 <td>
                                     <span class="badge" th:text="${alert.status?.label}"
                                         th:classappend="${alert.status.name() == 'ACTIVE'} ? 'text-bg-success' : (${alert.status.name() == 'DRAFT'} ? 'text-bg-warning' : 'text-bg-secondary')">Draft</span>
+                                    <span th:if="${#lists.contains(ended, alert.id)}" class="badge text-bg-light border">Ended</span>
                                     <div th:if="${alert.replacesAlertId != null}" class="small text-muted"
                                         th:text="|Replaces #${alert.replacesAlertId}|">Replaces #5</div>
+                                    <!-- Who archived it, when, and what replaced it (Story 4.9) -->
+                                    <div th:if="${alert.status.name() == 'ARCHIVED'}" class="small text-muted">
+                                        <span th:text="|By ${alert.archivedBy ?: 'unknown'}|">By admin</span>
+                                        <span th:if="${alert.archivedAt != null}"
+                                            th:text="${#temporals.format(alert.archivedAt, 'MMM d, yyyy')}">Nov 28, 2026</span>
+                                        <div th:if="${replacedBy.get(alert.id) != null}"
+                                            th:text="|Replaced by #${replacedBy.get(alert.id)}|">Replaced by #7</div>
+                                    </div>
                                 </td>
                                 <td class="text-end text-nowrap">
                                     <a th:unless="${alert.status.name() == 'ARCHIVED'}"
                                         th:href="@{/fares/alerts/{id}/edit(id=${alert.id})}"
                                         class="btn btn-sm btn-outline-primary">Edit</a>
+                                    <a th:href="@{/fares/alerts/{id}/details(id=${alert.id})}"
+                                        class="btn btn-sm btn-outline-secondary">Details</a>
+                                    <form th:if="${alert.status.name() == 'ARCHIVED'}" class="d-inline"
+                                        th:action="@{/fares/alerts/{id}/copy(id=${alert.id})}" method="post">
+                                        <button type="submit" class="btn btn-sm btn-outline-primary">Copy as draft</button>
+                                    </form>
+                                    <!-- A draft that replaces a live alert goes through the change review first (Story 4.10) -->
+                                    <a th:if="${alert.status.name() == 'DRAFT' and alert.replacesAlertId != null}"
+                                        th:href="@{/fares/alerts/{id}/details(id=${alert.id})}"
+                                        class="btn btn-sm btn-outline-success">Review changes</a>
                                     <!-- Alerts stay in our database, so a draft goes live from here instead of Epic 5 -->
-                                    <form th:if="${alert.status?.name() == 'DRAFT'}" class="d-inline"
+                                    <form th:if="${alert.status?.name() == 'DRAFT' and alert.replacesAlertId == null}" class="d-inline"
                                         th:action="@{/fares/alerts/{id}/activate(id=${alert.id})}" method="post"
-                                        onsubmit="return confirm('Make this alert active? It replaces any live alert it was copied from.');">
+                                        onsubmit="return confirm('Make this alert active? Riders start seeing it right away.');">
                                         <button type="submit" class="btn btn-sm btn-outline-success">Make active</button>
                                     </form>
                                     <!-- Delete drafts / archive live alerts: Client Services only -->

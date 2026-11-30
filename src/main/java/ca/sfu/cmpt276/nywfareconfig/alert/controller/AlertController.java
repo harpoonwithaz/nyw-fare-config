@@ -1,6 +1,12 @@
 package ca.sfu.cmpt276.nywfareconfig.alert.controller;
 
+import java.time.DayOfWeek;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -15,6 +21,7 @@ import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
 import ca.sfu.cmpt276.nywfareconfig.alert.dto.AlertCatalog;
@@ -23,6 +30,8 @@ import ca.sfu.cmpt276.nywfareconfig.alert.model.AlertStatus;
 import ca.sfu.cmpt276.nywfareconfig.alert.model.ServiceAlert;
 import ca.sfu.cmpt276.nywfareconfig.alert.model.TriggerType;
 import ca.sfu.cmpt276.nywfareconfig.alert.service.AlertLimits;
+import ca.sfu.cmpt276.nywfareconfig.alert.service.AlertReviewService;
+import ca.sfu.cmpt276.nywfareconfig.alert.service.AlertSchedule;
 import ca.sfu.cmpt276.nywfareconfig.alert.service.AlertService;
 import ca.sfu.cmpt276.nywfareconfig.security.AppUserDetails;
 import ca.sfu.cmpt276.nywfareconfig.tenant.model.Tenant;
@@ -35,10 +44,13 @@ public class AlertController {
 
     private final TenantContext tenantContext;
     private final AlertService alertService;
+    private final AlertReviewService reviewService;
 
-    public AlertController(TenantContext tenantContext, AlertService alertService) {
+    public AlertController(TenantContext tenantContext, AlertService alertService,
+            AlertReviewService reviewService) {
         this.tenantContext = tenantContext;
         this.alertService = alertService;
+        this.reviewService = reviewService;
     }
 
     // Service alerts for the selected tenant, with optional filters (Story 4.1)
@@ -53,10 +65,26 @@ public class AlertController {
             return "alerts/alerts";
         }
 
-        model.addAttribute("alerts", alertService.list(tenantCode, search, parseStatus(status), route));
+        List<ServiceAlert> shown = alertService.list(tenantCode, search, parseStatus(status), route);
+        List<ServiceAlert> all = alertService.list(tenantCode, null, null, null);
+        model.addAttribute("alerts", shown);
+        // "When it shows" summary per alert, and active alerts whose end date has passed (Story 4.11)
+        Map<Long, String> schedules = new HashMap<>();
+        List<Long> ended = new ArrayList<>();
+        LocalDate today = AlertSchedule.now().toLocalDate();
+        for (ServiceAlert alert : shown) {
+            schedules.put(alert.getId(), AlertSchedule.summary(AlertSchedule.of(alert)));
+            if (alert.getEndDate() != null && alert.getEndDate().isBefore(today)) {
+                ended.add(alert.getId());
+            }
+        }
+        model.addAttribute("schedules", schedules);
+        model.addAttribute("ended", ended);
+        // Which alert replaced an archived one (Story 4.9)
+        model.addAttribute("replacedBy", reviewService.replacedBy(all));
         // Route filter is by station (either end of a route), listing only stations some alert covers.
         // One option per station keeps it short even when an alert covers every route.
-        model.addAttribute("usedStations", alertService.list(tenantCode, null, null, null).stream()
+        model.addAttribute("usedStations", all.stream()
                 .flatMap(alert -> alert.getRouteKeys().stream())
                 .flatMap(key -> Arrays.stream(key.split(":")))
                 .distinct()
@@ -179,6 +207,86 @@ public class AlertController {
         return LIST;
     }
 
+    // One alert: its schedule, its full history, and, for a draft that edits a live alert, what will change
+    // when it goes live (Stories 4.9 and 4.10)
+    @GetMapping("/fares/alerts/{id}/details")
+    public String details(@PathVariable Long id, Model model, RedirectAttributes redirect) {
+        String tenantCode = tenantCode();
+        if (tenantCode == null) {
+            return LIST;
+        }
+        Optional<ServiceAlert> found = alertService.get(tenantCode, id);
+        if (found.isEmpty()) {
+            redirect.addFlashAttribute("error", "That alert no longer exists.");
+            return LIST;
+        }
+        ServiceAlert alert = found.get();
+        model.addAttribute("alert", alert);
+        model.addAttribute("schedule", AlertSchedule.summary(AlertSchedule.of(alert)));
+        model.addAttribute("history", reviewService.history(tenantCode, alert));
+        model.addAttribute("languageNames", languages().stream()
+                .collect(Collectors.toMap(language -> language, AlertLimits::displayName)));
+        reviewService.liveAlertFor(tenantCode, alert).ifPresent(live -> {
+            model.addAttribute("live", live);
+            model.addAttribute("changes", reviewService.compare(live, alert, languages()));
+        });
+        model.addAttribute("replacedById", reviewService.replacedBy(alertService.list(tenantCode, null, null, null))
+                .get(alert.getId()));
+        return "alerts/details";
+    }
+
+    // Reuse an old alert as a new draft (Story 4.9)
+    @PostMapping("/fares/alerts/{id}/copy")
+    public String copy(@PathVariable Long id, @AuthenticationPrincipal AppUserDetails user,
+            RedirectAttributes redirect) {
+        String tenantCode = tenantCode();
+        if (tenantCode == null) {
+            return LIST;
+        }
+        Optional<Long> copyId = reviewService.copyAsDraft(tenantCode, id, user.getEmail());
+        if (copyId.isEmpty()) {
+            redirect.addFlashAttribute("error", "That alert no longer exists.");
+            return LIST;
+        }
+        redirect.addFlashAttribute("success", "Copied alert #" + id + " into a new draft. Check it, then save.");
+        return "redirect:/fares/alerts/" + copyId.get() + "/edit";
+    }
+
+    // Which active alerts riders see right now, by route (Story 4.11)
+    @GetMapping("/fares/alerts/now")
+    public String showingNow(Model model) {
+        String tenantCode = tenantCode();
+        if (tenantCode == null) {
+            return LIST;
+        }
+        LocalDateTime now = AlertSchedule.now();
+        model.addAttribute("now", now);
+        model.addAttribute("zone", AlertSchedule.ZONE.getId());
+        model.addAttribute("rows", reviewService.showingNow(tenantCode, now));
+        return "alerts/now";
+    }
+
+    // Live preview for the form (Story 4.8): the next 14 days, plus an optional test date and time.
+    // Uses the fields as typed, before saving.
+    @PostMapping("/fares/alerts/preview")
+    @ResponseBody
+    public Map<String, Object> preview(@ModelAttribute("form") AlertForm form,
+            @RequestParam(name = "testAt", required = false) String testAt) {
+        List<String> errors = new ArrayList<>();
+        AlertSchedule.Rules rules = AlertSchedule.parse(form, errors);
+        LocalDateTime at = null;
+        if (testAt != null && !testAt.isBlank()) {
+            try {
+                at = LocalDateTime.parse(testAt.trim());
+            } catch (DateTimeParseException ex) {
+                errors.add("Enter a valid test date and time.");
+            }
+        }
+        Map<String, Object> result = new LinkedHashMap<>(reviewService.preview(tenantCode(), rules, at));
+        result.put("errors", errors);
+        return result;
+    }
+
     private String showForm(Model model, String tenantCode, ServiceAlert alert, AlertForm form,
             List<String> errors) {
         // Sites and tickets come live from Caracal through FareService
@@ -213,7 +321,8 @@ public class AlertController {
         model.addAttribute("defaultConfirm", confirmDefaults);
         model.addAttribute("defaultDismiss", dismissDefaults);
         model.addAttribute("suggestions", suggestions);
-        model.addAttribute("triggerTypes", TriggerType.values());
+        model.addAttribute("weekDays", DayOfWeek.values());
+        model.addAttribute("zone", AlertSchedule.ZONE.getId());
         model.addAttribute("messageMax", AlertLimits.MESSAGE_MAX_LENGTH);
         model.addAttribute("labelMax", AlertLimits.LABEL_MAX_LENGTH);
         model.addAttribute("maxRoutes", AlertLimits.MAX_ROUTES);

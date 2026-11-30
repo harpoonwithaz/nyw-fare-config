@@ -3,8 +3,9 @@ package ca.sfu.cmpt276.nywfareconfig.alert.dto;
 import ca.sfu.cmpt276.nywfareconfig.alert.model.AlertStatus;
 import ca.sfu.cmpt276.nywfareconfig.alert.model.AlertText;
 import ca.sfu.cmpt276.nywfareconfig.alert.model.ServiceAlert;
-import ca.sfu.cmpt276.nywfareconfig.alert.model.TriggerType;
+import ca.sfu.cmpt276.nywfareconfig.alert.service.AlertSchedule;
 
+import java.time.DayOfWeek;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -14,8 +15,13 @@ import java.util.TreeSet;
 public class AlertForm {
 
     private List<String> routeKeys = new ArrayList<>();
-    private TriggerType triggerType = TriggerType.WEEKENDS;
+    // When to show (Story 4.4). A new alert starts as "closed on weekends", like the old default trigger.
+    private List<DayOfWeek> closedDays = new ArrayList<>(List.of(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY));
+    private String serviceStart;
+    private String serviceEnd;
+    private boolean showOnHolidays;
     private String startDate;
+    private String endDate;
     private String productCode;
     // Wording per language code, posted as texts[es].message, texts[es].confirmLabel, ...
     private Map<String, AlertText> texts = new LinkedHashMap<>();
@@ -24,8 +30,14 @@ public class AlertForm {
     public static AlertForm from(ServiceAlert alert) {
         AlertForm form = new AlertForm();
         form.routeKeys = new ArrayList<>(new TreeSet<>(alert.getRouteKeys()));
-        form.triggerType = alert.getTriggerType();
+        // Rules, not the raw columns, so alerts saved with the old Weekends trigger open with Sat and Sun ticked
+        AlertSchedule.Rules rules = AlertSchedule.of(alert);
+        form.closedDays = new ArrayList<>(rules.closedDays());
+        form.serviceStart = rules.serviceStart() == null ? null : rules.serviceStart().toString();
+        form.serviceEnd = rules.serviceEnd() == null ? null : rules.serviceEnd().toString();
+        form.showOnHolidays = rules.holidays();
         form.startDate = alert.getStartDate() == null ? null : alert.getStartDate().toString();
+        form.endDate = alert.getEndDate() == null ? null : alert.getEndDate().toString();
         form.productCode = alert.getProductCode();
         alert.getTexts().forEach((language, text) -> form.texts.put(language,
                 new AlertText(text.getMessage(), text.getConfirmLabel(), text.getDismissLabel())));
@@ -55,12 +67,44 @@ public class AlertForm {
         this.routeKeys = routeKeys == null ? new ArrayList<>() : routeKeys;
     }
 
-    public TriggerType getTriggerType() {
-        return triggerType;
+    public List<DayOfWeek> getClosedDays() {
+        return closedDays;
     }
 
-    public void setTriggerType(TriggerType triggerType) {
-        this.triggerType = triggerType;
+    public void setClosedDays(List<DayOfWeek> closedDays) {
+        this.closedDays = closedDays == null ? new ArrayList<>() : closedDays;
+    }
+
+    public String getServiceStart() {
+        return serviceStart;
+    }
+
+    public void setServiceStart(String serviceStart) {
+        this.serviceStart = serviceStart;
+    }
+
+    public String getServiceEnd() {
+        return serviceEnd;
+    }
+
+    public void setServiceEnd(String serviceEnd) {
+        this.serviceEnd = serviceEnd;
+    }
+
+    public boolean isShowOnHolidays() {
+        return showOnHolidays;
+    }
+
+    public void setShowOnHolidays(boolean showOnHolidays) {
+        this.showOnHolidays = showOnHolidays;
+    }
+
+    public String getEndDate() {
+        return endDate;
+    }
+
+    public void setEndDate(String endDate) {
+        this.endDate = endDate;
     }
 
     public String getStartDate() {

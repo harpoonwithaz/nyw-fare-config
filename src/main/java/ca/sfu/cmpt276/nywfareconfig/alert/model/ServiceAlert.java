@@ -16,12 +16,15 @@ import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
 
+import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 
 @Entity
 @Table(name = "service_notices")
@@ -45,6 +48,29 @@ public class ServiceAlert {
 
     @Column(name = "start_date")
     private LocalDate startDate;
+
+    // When it shows (Story 4.4). New columns are nullable so Postgres can add them to existing rows.
+    // Days the route does not run
+    @ElementCollection(fetch = FetchType.EAGER)
+    @CollectionTable(name = "service_notice_closed_days", joinColumns = @JoinColumn(name = "notice_id"))
+    @Enumerated(EnumType.STRING)
+    @Column(name = "day_of_week", nullable = false, length = 10)
+    private Set<DayOfWeek> closedDays = new TreeSet<>();
+
+    // Service hours; outside them the alert shows. Both blank = no hours rule.
+    @Column(name = "service_start")
+    private LocalTime serviceStart;
+
+    @Column(name = "service_end")
+    private LocalTime serviceEnd;
+
+    // Show on the tenant's holidays (Story 4.7)
+    @Column(name = "show_on_holidays")
+    private Boolean showOnHolidays;
+
+    // Last day the alert shows (Story 4.11); blank = no end
+    @Column(name = "end_date")
+    private LocalDate endDate;
 
     @Column(name = "product_code", length = 40)
     private String productCode;
@@ -130,6 +156,26 @@ public class ServiceAlert {
         return startDate;
     }
 
+    public Set<DayOfWeek> getClosedDays() {
+        return closedDays;
+    }
+
+    public LocalTime getServiceStart() {
+        return serviceStart;
+    }
+
+    public LocalTime getServiceEnd() {
+        return serviceEnd;
+    }
+
+    public boolean isShowOnHolidays() {
+        return Boolean.TRUE.equals(showOnHolidays);
+    }
+
+    public LocalDate getEndDate() {
+        return endDate;
+    }
+
     public String getProductCode() {
         return productCode;
     }
@@ -193,6 +239,26 @@ public class ServiceAlert {
 
     public void setStartDate(LocalDate startDate) {
         this.startDate = startDate;
+    }
+
+    public void setClosedDays(Set<DayOfWeek> days) {
+        this.closedDays.clear();
+        if (days != null) {
+            this.closedDays.addAll(days);
+        }
+    }
+
+    public void setServiceHours(LocalTime start, LocalTime end) {
+        this.serviceStart = start;
+        this.serviceEnd = end;
+    }
+
+    public void setShowOnHolidays(boolean showOnHolidays) {
+        this.showOnHolidays = showOnHolidays;
+    }
+
+    public void setEndDate(LocalDate endDate) {
+        this.endDate = endDate;
     }
 
     public void setProductCode(String productCode) {

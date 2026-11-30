@@ -8,3 +8,7 @@ th, td { border: 1px solid #d0d7de; padding: 6px 10px; }
 div.it2-added { border-left: 3px solid #0969da; padding-left: 10px; }
 .it2-modified { color: #9a6700; background-color: #fff8c5; padding: 1px 4px; border-radius: 3px; }
 .it2-removed { color: #cf222e; text-decoration: line-through; }
+/* Iteration 3 Color-Coding Classes */
+.it3-added { color: #1a7f37; }
+div.it3-added { border-left: 3px solid #1a7f37; padding-left: 10px; }
+.it3-modified { color: #8250df; background-color: #fbefff; padding: 1px 4px; border-radius: 3px; }

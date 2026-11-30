@@ -24,4 +24,7 @@ public interface ServiceAlertRepository extends JpaRepository<ServiceAlert, Long
 
     Optional<ServiceAlert> findFirstByReplacesAlertIdAndTenantCodeAndStatus(Long replacesAlertId, String tenantCode,
             AlertStatus status);
+
+    // Alerts that replaced this one, for the history page (Story 4.10)
+    List<ServiceAlert> findByReplacesAlertIdAndTenantCode(Long replacesAlertId, String tenantCode);
 }

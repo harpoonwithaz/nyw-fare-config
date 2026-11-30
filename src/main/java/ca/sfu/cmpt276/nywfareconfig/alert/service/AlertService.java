@@ -7,7 +7,6 @@ import ca.sfu.cmpt276.nywfareconfig.alert.dto.RouteOption;
 import ca.sfu.cmpt276.nywfareconfig.alert.model.AlertStatus;
 import ca.sfu.cmpt276.nywfareconfig.alert.model.AlertText;
 import ca.sfu.cmpt276.nywfareconfig.alert.model.ServiceAlert;
-import ca.sfu.cmpt276.nywfareconfig.alert.model.TriggerType;
 import ca.sfu.cmpt276.nywfareconfig.alert.repository.RouteScheduleRepository;
 import ca.sfu.cmpt276.nywfareconfig.alert.repository.ServiceAlertRepository;
 import ca.sfu.cmpt276.nywfareconfig.caracal.exception.CaracalApiException;
@@ -19,8 +18,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
-import java.time.LocalDate;
-import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -125,15 +122,7 @@ public class AlertService {
 
         Set<String> routeKeys = cleanRouteKeys(form.getRouteKeys(), errors);
 
-        TriggerType trigger = form.getTriggerType();
-        if (trigger == null) {
-            errors.add("Choose when the warning should show.");
-        }
-
-        LocalDate startDate = null;
-        if (trigger != null && trigger.isRequiresStartDate()) {
-            startDate = parseStartDate(form.getStartDate(), errors);
-        }
+        AlertSchedule.Rules rules = AlertSchedule.parse(form, errors);
 
         String productCode = clean(form.getProductCode());
         if (productCode != null && productCode.length() > AlertLimits.PRODUCT_CODE_MAX_LENGTH) {
@@ -188,7 +177,6 @@ public class AlertService {
             return errors;
         }
 
-        // Blank labels fall back to the defaults so the popup never shows an empty button
         // Blank labels get the default for each tenant language so the popup never shows an empty button
         for (String language : langs) {
             AlertText text = texts.computeIfAbsent(language, key -> new AlertText());
@@ -218,8 +206,7 @@ public class AlertService {
         }
 
         target.setRouteKeys(routeKeys);
-        target.setTriggerType(trigger);
-        target.setStartDate(startDate);
+        AlertSchedule.apply(target, rules);
         target.setProductCode(productCode);
         target.setPrimaryMessage(primaryMessage);
         target.setTexts(texts);
@@ -446,20 +433,6 @@ public class AlertService {
             }
         }
         return keys;
-    }
-
-    private LocalDate parseStartDate(String raw, List<String> errors) {
-        String value = clean(raw);
-        if (value == null) {
-            errors.add("Start date is required.");
-            return null;
-        }
-        try {
-            return LocalDate.parse(value);
-        } catch (DateTimeParseException ex) {
-            errors.add("Enter a valid start date.");
-            return null;
-        }
     }
 
     // Filter value is either a full route (PIER11:HOB14ST) or one station (PIER11), matching either end
