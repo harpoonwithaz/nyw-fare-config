@@ -147,13 +147,6 @@ class FareServiceZonalHydrationTests {
                 .thenReturn(new PriceSimulationResult(
                         null,
                         "No rate assignment's condition matches the requested moment or channel"));
-        when(caracalApiClient.simulatePrice(new PriceSimulateRequest(
-                "METRA", "ONEWAY", null,
-                Map.of("ORIGIN_ZONE", "H", "DEST_ZONE", "H", "FARE_CLASS", "FULL"),
-                expectedAt, "UNATTENDED")))
-                .thenReturn(new PriceSimulationResult(
-                        null,
-                        "no PriceRule matched the resolved dimension context"));
 
         FareGrid grid = fareService.buildGrid(zonalTenant, "  oneway ", "2026-09-07");
 
@@ -177,7 +170,7 @@ class FareServiceZonalHydrationTests {
         assertNull(hToA.getTierCode());
 
         FareCell hToH = grid.getRows().get(1).get(1);
-        assertEquals(FareStatus.NA, hToH.getStatus());
+        assertEquals(FareStatus.NOT_SOLD, hToH.getStatus());
         assertNull(hToH.getPrice());
         assertNull(hToH.getTierCode());
 
