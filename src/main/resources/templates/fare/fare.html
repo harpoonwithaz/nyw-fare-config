@@ -56,8 +56,8 @@
                   <option selected>Unavailable</option>
                 </select>
 
-                <select th:if="${caracalSecondaryFilterErrorMessage == null}" name="secondaryFilter" id="secondarySelect" class="form-select"
-                  onchange="this.form.submit()">
+                <select th:if="${caracalSecondaryFilterErrorMessage == null}" name="secondaryFilter"
+                  id="secondarySelect" class="form-select" onchange="this.form.submit()">
                   <option value="" th:selected="${tenantContext.secondaryFilter == null}"
                     th:text="${tenantContext.selectedTenant.odMode ? 'Select Terminal' : 'Select Ticket'}"></option>
                   <option th:each="filter : ${secondaryFilters}" th:value="${filter.code}"
@@ -66,7 +66,9 @@
                   </option>
                 </select>
 
-                <input type="date" name="pricingDate" class="form-control" onchange="this.form.submit()" th:value="${tenantContext.selectedDate}" th:disabled="${caracalSecondaryFilterErrorMessage != null}">
+                <input type="date" id="pricingDateInput" name="pricingDate" class="form-control"
+                  onchange="this.form.submit()" th:value="${tenantContext.selectedDate}"
+                  th:disabled="${caracalSecondaryFilterErrorMessage != null}">
               </div>
 
             </div>
@@ -83,6 +85,11 @@
 
       <th:block th:if="${tenantContext.selectedTenant != null and caracalSecondaryFilterErrorMessage != null}">
         <div th:replace="~{fragments/feedback-card :: feedback-card(${caracalSecondaryFilterErrorMessage}, 'danger')}">
+        </div>
+      </th:block>
+
+      <th:block th:if="${tierUpdateSuccess != null}">
+        <div th:replace="~{fragments/feedback-card :: feedback-card(${tierUpdateSuccess}, 'success')}">
         </div>
       </th:block>
 
@@ -127,9 +134,16 @@
       <!-- Render Matrix Table Fragment When Context is Fully Resolved -->
       <div th:if="${gridView != null}">
         <th:block th:if="${#lists.isEmpty(gridView.rows)}">
-          <div th:if="${tenantContext.selectedTenant.odMode}"
-            th:replace="~{fragments/feedback-card :: feedback-card('Origin Terminal: No active outbound routes configured for this terminal.', 'warning')}">
-          </div>
+          <th:block th:if="${tenantContext.selectedTenant.odMode}">
+            <div
+              th:replace="~{fragments/feedback-card :: feedback-card('Origin Terminal: No active outbound routes configured for this terminal.', 'warning')}">
+            </div>
+          </th:block>
+          <th:block th:if="${!tenantContext.selectedTenant.odMode}">
+            <div
+              th:replace="~{fragments/feedback-card :: feedback-card('Zonal Grid Unavailable: No fare zones were loaded for this tenant (verify config/metra.json is configured).', 'warning')}">
+            </div>
+          </th:block>
         </th:block>
 
         <th:block th:if="${!#lists.isEmpty(gridView.rows)}">
@@ -147,17 +161,22 @@
 
                 <!-- Zonal Actions -->
                 <th:block th:if="${!tenantContext.selectedTenant.odMode}">
-                  <button type="button" class="btn btn-outline-primary btn-sm" title="View all system tiers">
+                  <button type="button" class="btn btn-outline-primary btn-sm" data-bs-toggle="modal"
+                    data-bs-target="#rateTierManagerModal" th:disabled="${gridView == null}"
+                    title="View all system tiers">
                     <i class="bi bi-layers me-1"></i> Manage Rate Tiers
                   </button>
-                  <button type="button" class="btn btn-outline-dark btn-sm"
-                    title="Open Station to Zone Assignment Drawer">
+                  <button type="button" class="btn btn-outline-dark btn-sm" data-bs-toggle="offcanvas"
+                    data-bs-target="#stationZoneMappingDrawer" aria-controls="stationZoneMappingDrawer"
+                    title="View Station to Zone Assignments">
                     <i class="bi bi-diagram-3 me-1"></i> Station Zone Mapping
                   </button>
                 </th:block>
               </div>
 
               <!-- Edit State Actions (Close to Grid) -->
+              <!-- <th:block th:if="${tenantContext.selectedTenant.odMode}"> -->
+
               <div class="d-flex align-items-center gap-2">
                 <button type="button" class="btn btn-outline-secondary btn-sm" disabled id="discardDraftsBtn">
                   <i class="bi bi-arrow-counterclockwise me-1"></i> Discard Drafts
@@ -167,6 +186,8 @@
                   <span class="badge bg-light text-dark ms-1" id="changesCounter">0</span>
                 </button>
               </div>
+
+              <!-- </th:block> -->
 
             </div>
 
@@ -180,6 +201,12 @@
   </div>
 
   <div th:replace="~{fare/fragments/rate-review-modal :: rateReviewModal}"></div>
+  <th:block th:if="${tenantContext.selectedTenant != null and !tenantContext.selectedTenant.odMode}">
+    <div th:replace="~{fare/fragments/station-zone-drawer :: stationZoneDrawer}"></div>
+    <th:block th:if="${gridView != null}">
+      <div th:replace="~{fare/fragments/rate-tier-modal :: rate-tier-modal}"></div>
+    </th:block>
+  </th:block>
 
   <!-- Bootstrap -->
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
@@ -187,6 +214,7 @@
   <script th:src="@{/js/fare-grid.js}"></script>
   <script th:src="@{/js/draft-manager.js}"></script>
   <script th:src="@{/js/rate-review.js}"></script>
+  <script th:src="@{/js/tier-colors.js}"></script>
 
 </body>
 
