@@ -19,6 +19,7 @@ import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
@@ -52,13 +53,20 @@ class TenantContextControllerTest {
     }
 
     @Test
+    void globalTenantAdvice_AddsCurrentRequestUriAsReturnUrl() {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/availability");
+        GlobalTenantAdvice advice = new GlobalTenantAdvice(tenantContext);
+
+        assertEquals("/availability", advice.getCurrentUri(request));
+    }
+
+    @Test
     void switchTenant_WithNewTenant_UpdatesContextAndClearsSecondaryFilters() throws Exception {
         Tenant nyw = createTenant("NYW_SANDBOX", "NY Waterway");
         Tenant metra = createTenant("METRA", "Metra");
 
         tenantContext.setSelectedTenant(nyw);
-        tenantContext.setSelectedOrigin("EDGEWTR");
-        tenantContext.setSelectedProduct("ADULT_ONEWAY");
+        tenantContext.setSecondaryFilter("EDGEWTR");
 
         when(tenantService.getTenantByCode("METRA")).thenReturn(metra);
 
@@ -69,8 +77,7 @@ class TenantContextControllerTest {
             .andExpect(redirectedUrl("/fares"));
 
         assertSame(metra, tenantContext.getSelectedTenant());
-        assertNull(tenantContext.getSelectedOrigin());
-        assertNull(tenantContext.getSelectedProduct());
+        assertNull(tenantContext.getSecondaryFilter());
         verify(tenantService).getTenantByCode("METRA");
     }
 
@@ -78,8 +85,7 @@ class TenantContextControllerTest {
     void switchTenant_WithSameTenantCaseInsensitive_PreservesSecondaryFilters() throws Exception {
         Tenant nyw = createTenant("NYW_SANDBOX", "NY Waterway");
         tenantContext.setSelectedTenant(nyw);
-        tenantContext.setSelectedOrigin("EDGEWTR");
-        tenantContext.setSelectedProduct("ADULT_ONEWAY");
+        tenantContext.setSecondaryFilter("EDGEWTR");
 
         mockMvc.perform(post("/context/tenant")
                 .param("tenant", "nyw_sandbox")
@@ -88,8 +94,7 @@ class TenantContextControllerTest {
             .andExpect(redirectedUrl("/availability"));
 
         assertSame(nyw, tenantContext.getSelectedTenant());
-        assertEquals("EDGEWTR", tenantContext.getSelectedOrigin());
-        assertEquals("ADULT_ONEWAY", tenantContext.getSelectedProduct());
+        assertEquals("EDGEWTR", tenantContext.getSecondaryFilter());
         verify(tenantService, never()).getTenantByCode(anyString());
     }
 
@@ -99,15 +104,13 @@ class TenantContextControllerTest {
     void switchTenant_WithNullOrBlankTenant_ResetsEntireContext(String blankTenant) {
         Tenant nyw = createTenant("NYW_SANDBOX", "NY Waterway");
         tenantContext.setSelectedTenant(nyw);
-        tenantContext.setSelectedOrigin("EDGEWTR");
-        tenantContext.setSelectedProduct("ADULT_ONEWAY");
+        tenantContext.setSecondaryFilter("EDGEWTR");
 
         String view = controller.switchTenant(blankTenant, "/fares");
 
         assertEquals("redirect:/fares", view);
         assertNull(tenantContext.getSelectedTenant());
-        assertNull(tenantContext.getSelectedOrigin());
-        assertNull(tenantContext.getSelectedProduct());
+        assertNull(tenantContext.getSecondaryFilter());
         verify(tenantService, never()).getTenantByCode(anyString());
     }
 

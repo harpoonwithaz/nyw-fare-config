@@ -28,8 +28,7 @@ public class TenantContextController {
             "/history",
             "/dashboard",
             "/admin",
-            "/account"
-    );
+            "/account");
 
     private final TenantContext tenantContext;
     private final TenantService tenantService;
@@ -45,10 +44,9 @@ public class TenantContextController {
             @RequestParam(name = "returnUrl", required = false) String returnUrl) {
 
         if (tenantCode == null || tenantCode.isBlank()) {
-            // Operator reset dropdown to "-- Select Tenant --"
             tenantContext.setSelectedTenant(null);
-            tenantContext.setSelectedOrigin(null);
-            tenantContext.setSelectedProduct(null);
+            tenantContext.setSecondaryFilter(null);
+            tenantContext.setSelectedDate(null);
         } else {
             boolean isNewTenant = tenantContext.getSelectedTenant() == null ||
                     !tenantContext.getSelectedTenant().getCode().equalsIgnoreCase(tenantCode);
@@ -57,9 +55,9 @@ public class TenantContextController {
                 Tenant resolvedTenant = tenantService.getTenantByCode(tenantCode);
                 tenantContext.setSelectedTenant(resolvedTenant);
 
-                // Clear secondary filter state when switching tenants
-                tenantContext.setSelectedOrigin(null);
-                tenantContext.setSelectedProduct(null);
+                // Clear secondary filter and selectedDate state when switching tenants
+                tenantContext.setSecondaryFilter(null);
+                tenantContext.setSelectedDate(null);
             }
         }
 
@@ -71,7 +69,8 @@ public class TenantContextController {
             return DEFAULT_RETURN_URL;
         }
 
-        // Reject backslashes, protocol-relative prefixes, and percent-encoded authority tricks
+        // Reject backslashes, protocol-relative prefixes, and percent-encoded authority
+        // tricks
         if (returnUrl.contains("\\") || returnUrl.startsWith("//") || returnUrl.contains("%")) {
             return DEFAULT_RETURN_URL;
         }
