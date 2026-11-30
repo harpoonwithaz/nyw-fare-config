@@ -839,6 +839,14 @@
       if (!targetSelect.value) {
         targetSelect.value = '__NEW__';
       }
+
+      const selectedCode = normalizeTierCode(targetSelect.value);
+      if (selectedCode && createdMap.has(selectedCode)) {
+        const selectedEntry = createdMap.get(selectedCode);
+        priceInput.value = selectedEntry.newValue;
+        priceMaskController?.syncStateFromInput();
+        setPriceValidity(true);
+      }
     };
 
     const resetPanelValidation = () => {
@@ -1030,7 +1038,12 @@
         syncCreatedTierOptions();
         syncNextTierLabels();
       });
-      observer.observe(tbody, { childList: true });
+      observer.observe(tbody, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['data-value']
+      });
     }
 
     syncCreatedTierOptions();

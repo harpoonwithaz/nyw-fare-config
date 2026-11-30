@@ -149,26 +149,41 @@
   function refreshExistingTierCellCounts() {
     if (typeof document === 'undefined') return;
     const modal = document.getElementById('rateTierManagerModal');
-    if (!modal) return;
 
-    modal.querySelectorAll('tbody tr[data-tier-code]').forEach((row) => {
-      const code = normalizeTierCode(row.dataset.tierCode);
-      if (!code || createdTierMap.has(code)) return;
+    if (modal) {
+      modal.querySelectorAll('tbody tr[data-tier-code]').forEach((row) => {
+        const code = normalizeTierCode(row.dataset.tierCode);
+        if (!code || createdTierMap.has(code)) return;
 
-      const count = findTierMatrixCells(code).length;
-      const badge = row.querySelector('.badge.rounded-pill');
-      if (badge) {
-        badge.textContent = count === 1 ? '1 cell' : `${count} cells`;
-      }
-      const input = row.querySelector('.rate-tier-price-input');
-      if (input) {
-        input.dataset.affectedCount = String(count);
-      }
-      const existingDraft = tierDraftMap.get(code);
-      if (existingDraft) {
-        existingDraft.affectedCount = count;
-      }
-    });
+        const count = findTierMatrixCells(code).length;
+        const badge = row.querySelector('.badge.rounded-pill');
+        if (badge) {
+          badge.textContent = count === 1 ? '1 cell' : `${count} cells`;
+        }
+        const input = row.querySelector('.rate-tier-price-input');
+        if (input) {
+          input.dataset.affectedCount = String(count);
+        }
+        const existingDraft = tierDraftMap.get(code);
+        if (existingDraft) {
+          if (count === 0) {
+            tierDraftMap.delete(code);
+            restoreTierBaselineDOM(code, existingDraft.originalValue, input);
+          } else {
+            existingDraft.affectedCount = count;
+          }
+        }
+      });
+    }
+
+    if (document.querySelectorAll('td.fare-cell-container[data-tier-code]').length > 0) {
+      Array.from(tierDraftMap.entries()).forEach(([code, existingDraft]) => {
+        if (findTierMatrixCells(code).length === 0) {
+          tierDraftMap.delete(code);
+          restoreTierBaselineDOM(code, existingDraft.originalValue);
+        }
+      });
+    }
   }
 
   function applyDraftVisuals(cell, entry) {
