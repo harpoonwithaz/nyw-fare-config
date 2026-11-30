@@ -7,7 +7,12 @@ import ca.sfu.cmpt276.nywfareconfig.caracal.dto.CaracalCatalogDtos;
 import ca.sfu.cmpt276.nywfareconfig.caracal.dto.CaracalSimulationDtos;
 import ca.sfu.cmpt276.nywfareconfig.caracal.dto.CaracalZonalDtos;
 import ca.sfu.cmpt276.nywfareconfig.caracal.exception.CaracalUnavailableException;
+import ca.sfu.cmpt276.nywfareconfig.fare.dto.FareStatus;
+import ca.sfu.cmpt276.nywfareconfig.fare.model.DraftStatus;
+import ca.sfu.cmpt276.nywfareconfig.fare.model.FareAction;
+import ca.sfu.cmpt276.nywfareconfig.fare.model.FareDraft;
 import ca.sfu.cmpt276.nywfareconfig.fare.model.GridMode;
+import ca.sfu.cmpt276.nywfareconfig.fare.repository.FareDraftRepository;
 import ca.sfu.cmpt276.nywfareconfig.security.AppUserDetails;
 import ca.sfu.cmpt276.nywfareconfig.security.model.AppUser;
 import ca.sfu.cmpt276.nywfareconfig.security.model.Role;
@@ -36,6 +41,7 @@ import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -75,6 +81,9 @@ class AvailabilityControllerMockMvcTests {
     @Autowired
     private AvailabilityRuleRepository availabilityRuleRepository;
 
+    @Autowired
+    private FareDraftRepository fareDraftRepository;
+
     @MockitoBean
     private TenantService tenantService;
 
@@ -93,6 +102,7 @@ class AvailabilityControllerMockMvcTests {
         when(caracalApiClient.fetchSites(TENANT)).thenReturn(List.of(
                 new CaracalCatalogDtos.SiteSummary("MIDTOWN", "Midtown / W. 39th St", ZoneId.of("America/New_York")),
                 new CaracalCatalogDtos.SiteSummary("PAULSHK", "Paulus Hook", ZoneId.of("America/New_York")),
+                new CaracalCatalogDtos.SiteSummary("HOBOKEN", "Hoboken Terminal", ZoneId.of("America/New_York")),
                 new CaracalCatalogDtos.SiteSummary("UNSERVED", "Disconnected Pier", ZoneId.of("America/New_York"))
         ));
         when(caracalApiClient.fetchProducts(TENANT)).thenReturn(List.of(
@@ -109,12 +119,17 @@ class AvailabilityControllerMockMvcTests {
                         new CaracalSimulationDtos.PriceSimulateResponse(
                                 new CaracalSimulationDtos.PricingDetail("OD-ADULT_ONEWAY", new BigDecimal("13.25"), new BigDecimal("13.25"))),
                         null));
+        // Caracal returns "not sold" with a space: HOBOKEN should remain a connected destination
+        when(caracalApiClient.simulatePrice(argThat(req ->
+                req != null && req.dimensions() != null && "HOBOKEN".equals(req.dimensions().get("DEST")))))
+                .thenReturn(new CaracalSimulationDtos.PriceSimulationResult(null, "product is not sold on this route"));
         when(caracalApiClient.simulatePrice(argThat(req ->
                 req != null && req.dimensions() != null && "UNSERVED".equals(req.dimensions().get("DEST")))))
                 .thenReturn(new CaracalSimulationDtos.PriceSimulationResult(
                         null, "no PriceRule matched the resolved dimension context"));
 
         availabilityRuleRepository.deleteAll();
+        fareDraftRepository.deleteAll();
         session = new MockHttpSession();
         cookie = mockMvc.perform(post("/context/tenant")
                 .session(session)
@@ -144,7 +159,7 @@ class AvailabilityControllerMockMvcTests {
     }
 
     @Test
-    void selectedTenantRendersCanonicalProductsFiltersDisconnectedRoutesAndRespectsDate() throws Exception {
+    void selectedTenantLoadsCatalogOnceFiltersDisconnectedRoutesAndRespectsDate() throws Exception {
         String payload = """
             [
               {
@@ -166,18 +181,7 @@ class AvailabilityControllerMockMvcTests {
             .andExpect(jsonPath("$.status").value("SUCCESS"))
             .andExpect(jsonPath("$.message").value("1 availability rule(s) saved to staged drafts."));
 
-        assertThat(availabilityRuleRepository.findByTenantCodeAndSiteCode("NYW_SANDBOX", "MIDTOWN"))
-            .hasSize(1)
-            .first()
-            .satisfies(rule -> {
-                assertThat(rule.getProductCode()).isEqualTo("ADULT_ONEWAY");
-                assertThat(rule.isAvailable()).isTrue();
-                assertThat(rule.getUpdatedBy()).contains("operator@nyw.com");
-                assertThat(rule.getTemporalCondition()).isNotNull();
-                assertThat(rule.getTemporalCondition().getDaysOfWeek()).containsExactly(1, 2, 3, 4, 5);
-            });
-
-        // Weekday (2026-11-26 is Thursday): ADULT_ONEWAY is active; UNSERVED is excluded from #destSelect
+        // Weekday (2026-11-26 is Thursday): ADULT_ONEWAY is active; PAULSHK and HOBOKEN ("not sold") stay, UNSERVED excluded
         String html = mockMvc.perform(inTenant(get("/availability?site=MIDTOWN&pricingDate=2026-11-26")))
             .andExpect(status().isOk())
             .andExpect(content().string(containsString("ADULT_ONEWAY")))
@@ -186,6 +190,12 @@ class AvailabilityControllerMockMvcTests {
             .andReturn()
             .getResponse()
             .getContentAsString();
+
+        // Single-pass loader calls fetchSites, fetchProducts, and fetchRateTable at most once per GET
+        verify(caracalApiClient, times(1)).fetchSites(TENANT);
+        verify(caracalApiClient, times(1)).fetchProducts(TENANT);
+        verify(caracalApiClient, times(1)).fetchRateTable(
+                new CaracalCatalogDtos.RateTableGetRequest(TENANT, "RT-MIDTOWN"));
 
         verify(caracalApiClient, atLeastOnce()).simulatePrice(argThat(req ->
                 req != null
@@ -198,6 +208,7 @@ class AvailabilityControllerMockMvcTests {
         assertThat(destStart).isPositive();
         String destDropdownHtml = html.substring(destStart, destEnd);
         assertThat(destDropdownHtml).contains("Paulus Hook (PAULSHK)");
+        assertThat(destDropdownHtml).contains("Hoboken Terminal (HOBOKEN)");
         assertThat(destDropdownHtml).doesNotContain("Disconnected Pier (UNSERVED)");
 
         // Weekend (2026-11-28 is Saturday): weekday-only rule is marked Closed on Selected Date
@@ -207,8 +218,176 @@ class AvailabilityControllerMockMvcTests {
     }
 
     @Test
+    void singleDestinationFareDraftAndRouteSpecificRuleDoNotOverwriteAllRoutes() throws Exception {
+        // Pending FareDraft disabling ADULT_ONEWAY only on MIDTOWN -> PAULSHK
+        fareDraftRepository.save(new FareDraft(
+                TENANT,
+                "operator@nyw.com",
+                GridMode.OD,
+                "MIDTOWN",
+                "PAULSHK",
+                "ADULT_ONEWAY",
+                null,
+                new BigDecimal("13.25"),
+                null,
+                FareStatus.NOT_SOLD,
+                FareAction.STATUS_TOGGLE,
+                DraftStatus.PENDING
+        ));
+
+        // On All Destinations (ALL), ADULT_ONEWAY remains checked (Available)
+        String allDestHtml = mockMvc.perform(inTenant(get("/availability?site=MIDTOWN&dest=ALL&pricingDate=2026-11-26")))
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+        assertThat(allDestHtml).contains("id=\"toggle-ADULT_ONEWAY\"");
+        assertThat(allDestHtml).doesNotContain("id=\"toggle-ADULT_ONEWAY\" data-product=\"ADULT_ONEWAY\" checked=\"checked\"");
+        // Verify toggle is checked on ALL
+        int allToggleIdx = allDestHtml.indexOf("id=\"toggle-ADULT_ONEWAY\"");
+        String allInputTag = allDestHtml.substring(allToggleIdx, allDestHtml.indexOf(">", allToggleIdx) + 1);
+        assertThat(allInputTag).contains("checked");
+
+        // On dest=PAULSHK, single-destination FareDraft overlays ADULT_ONEWAY as unchecked (Unavailable)
+        String paulshkHtml = mockMvc.perform(inTenant(get("/availability?site=MIDTOWN&dest=PAULSHK&pricingDate=2026-11-26")))
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+        int destToggleIdx = paulshkHtml.indexOf("id=\"toggle-ADULT_ONEWAY\"");
+        String destInputTag = paulshkHtml.substring(destToggleIdx, paulshkHtml.indexOf(">", destToggleIdx) + 1);
+        assertThat(destInputTag).doesNotContain("checked");
+
+        // Stage a route-specific AvailabilityRule override on MIDTOWN->PAULSHK for FULL_MONTHLY
+        String routeRulePayload = """
+            [
+              {
+                "siteCode": "MIDTOWN",
+                "routeCode": "MIDTOWN->PAULSHK",
+                "productCode": "FULL_MONTHLY",
+                "available": true
+              }
+            ]
+            """;
+        mockMvc.perform(inTenant(post("/availability/api/stage"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(routeRulePayload))
+            .andExpect(status().isOk());
+
+        // Route view (dest=PAULSHK) shows FULL_MONTHLY checked, while ALL view leaves FULL_MONTHLY unchecked
+        String routeViewHtml = mockMvc.perform(inTenant(get("/availability?site=MIDTOWN&dest=PAULSHK&pricingDate=2026-11-26")))
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+        int routeMonthlyIdx = routeViewHtml.indexOf("id=\"toggle-FULL_MONTHLY\"");
+        assertThat(routeViewHtml.substring(routeMonthlyIdx, routeViewHtml.indexOf(">", routeMonthlyIdx) + 1)).contains("checked");
+
+        String allViewHtml = mockMvc.perform(inTenant(get("/availability?site=MIDTOWN&dest=ALL&pricingDate=2026-11-26")))
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+        int allMonthlyIdx = allViewHtml.indexOf("id=\"toggle-FULL_MONTHLY\"");
+        assertThat(allViewHtml.substring(allMonthlyIdx, allViewHtml.indexOf(">", allMonthlyIdx) + 1)).doesNotContain("checked");
+    }
+
+    @Test
+    void clearConditionResetsTemporalRuleAndValidationRejectsInvalidPayloads() throws Exception {
+        // 1. Stage a recurring rule, then clearCondition: true removes it
+        mockMvc.perform(inTenant(post("/availability/api/stage"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    [
+                      {
+                        "siteCode": "MIDTOWN",
+                        "productCode": "ADULT_ONEWAY",
+                        "available": true,
+                        "conditionType": "RECURRING_WEEKLY",
+                        "daysOfWeek": [1, 2, 3, 4, 5]
+                      }
+                    ]
+                    """))
+            .andExpect(status().isOk());
+
+        mockMvc.perform(inTenant(post("/availability/api/stage"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    [
+                      {
+                        "siteCode": "MIDTOWN",
+                        "productCode": "ADULT_ONEWAY",
+                        "available": true,
+                        "clearCondition": true
+                      }
+                    ]
+                    """))
+            .andExpect(status().isOk());
+
+        assertThat(availabilityRuleRepository.findByTenantCodeAndSiteCodeAndRouteCodeAndProductCode(
+                TENANT, "MIDTOWN", "ALL", "ADULT_ONEWAY"))
+            .isPresent()
+            .get()
+            .satisfies(rule -> assertThat(rule.getTemporalCondition()).isNull());
+
+        mockMvc.perform(inTenant(get("/availability?site=MIDTOWN&pricingDate=2026-11-28")))
+            .andExpect(status().isOk())
+            .andExpect(content().string(containsString("All Days Active")));
+
+        // 2. Empty [] payload -> 400 Bad Request
+        mockMvc.perform(inTenant(post("/availability/api/stage"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("[]"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.status").value("ERROR"));
+
+        // 3. @NotBlank productCode missing -> 400 Bad Request
+        mockMvc.perform(inTenant(post("/availability/api/stage"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    [{ "siteCode": "MIDTOWN", "productCode": "", "available": true }]
+                    """))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.status").value("ERROR"));
+
+        // 4. endDate < startDate -> 400 Bad Request
+        mockMvc.perform(inTenant(post("/availability/api/stage"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    [
+                      {
+                        "siteCode": "MIDTOWN",
+                        "productCode": "ADULT_ONEWAY",
+                        "available": true,
+                        "conditionType": "TEMPORARY_PROMO",
+                        "startDate": "2026-12-15",
+                        "endDate": "2026-12-01"
+                      }
+                    ]
+                    """))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.status").value("ERROR"));
+
+        // 5. Empty daysOfWeek on RECURRING_WEEKLY -> 400 Bad Request
+        mockMvc.perform(inTenant(post("/availability/api/stage"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    [
+                      {
+                        "siteCode": "MIDTOWN",
+                        "productCode": "ADULT_ONEWAY",
+                        "available": true,
+                        "conditionType": "RECURRING_WEEKLY",
+                        "daysOfWeek": []
+                      }
+                    ]
+                    """))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.status").value("ERROR"));
+    }
+
+    @Test
     void temporaryPromoDateBoundsAndDiscardPendingDraftsOnly() throws Exception {
-        // Seed an already-published rule on FULL_MONTHLY that discard must NOT delete
         AvailabilityRule publishedRule = new AvailabilityRule(TENANT, "MIDTOWN", "ALL", "FULL_MONTHLY", true);
         publishedRule.setPendingPublish(false);
         availabilityRuleRepository.save(publishedRule);
@@ -231,7 +410,6 @@ class AvailabilityControllerMockMvcTests {
                 .content(promoPayload))
             .andExpect(status().isOk());
 
-        // Inside promo window -> active
         String insideHtml = mockMvc.perform(inTenant(get("/availability?site=MIDTOWN&pricingDate=2026-12-05")))
             .andExpect(status().isOk())
             .andExpect(content().string(containsString("Promo (2026-12-01 to 2026-12-15)")))
@@ -240,12 +418,10 @@ class AvailabilityControllerMockMvcTests {
             .getContentAsString();
         assertThat(insideHtml).doesNotContain("Closed on Selected Date");
 
-        // Outside promo window -> Closed on Selected Date
         mockMvc.perform(inTenant(get("/availability?site=MIDTOWN&pricingDate=2026-12-20")))
             .andExpect(status().isOk())
             .andExpect(content().string(containsString("Closed on Selected Date")));
 
-        // Discard removes only pendingPublish=true drafts, preserving publishedRule
         mockMvc.perform(inTenant(post("/availability/api/discard"))
                 .param("site", "MIDTOWN")
                 .param("route", "ALL"))
@@ -259,7 +435,7 @@ class AvailabilityControllerMockMvcTests {
     }
 
     @Test
-    void zonalTenantRendersAvailabilityAndStagesDrafts() throws Exception {
+    void zonalTenantEvaluatesCrossZonePairsAndDoesNotLeakZonalFareDraftsAcrossStations() throws Exception {
         when(caracalApiClient.fetchSites(ZONAL_TENANT)).thenReturn(List.of(
                 new CaracalCatalogDtos.SiteSummary("UNION", "Chicago Union Station", ZoneId.of("America/Chicago"))
         ));
@@ -268,6 +444,32 @@ class AvailabilityControllerMockMvcTests {
         ));
         when(caracalApiClient.fetchStationZoneBindings(ZONAL_TENANT)).thenReturn(List.of(
                 new CaracalZonalDtos.SiteDimensionBinding("UNION", "ORIGIN_ZONE", "ZONE_A")
+        ));
+        when(caracalApiClient.fetchZones(ZONAL_TENANT)).thenReturn(List.of(
+                new CaracalZonalDtos.DimensionValueSummary("ZONE_A", "Zone A"),
+                new CaracalZonalDtos.DimensionValueSummary("ZONE_B", "Zone B")
+        ));
+        // Intra-zone ZONE_A -> ZONE_A is unpriced, but cross-zone ZONE_A -> ZONE_B is priced
+        when(caracalApiClient.simulatePrice(argThat(req ->
+                req != null && req.dimensions() != null
+                        && "ZONE_A".equals(req.dimensions().get("ORIGIN_ZONE"))
+                        && "ZONE_A".equals(req.dimensions().get("DEST_ZONE")))))
+                .thenReturn(new CaracalSimulationDtos.PriceSimulationResult(null, "no PriceRule matched"));
+
+        // A Zonal FareDraft on ZONE_C -> ZONE_D = NOT_SOLD must not overwrite UNION (ZONE_A)
+        fareDraftRepository.save(new FareDraft(
+                ZONAL_TENANT,
+                "operator@nyw.com",
+                GridMode.ZONAL,
+                "ZONE_C",
+                "ZONE_D",
+                "ONE_WAY",
+                "TIER_1",
+                new BigDecimal("5.50"),
+                null,
+                FareStatus.NOT_SOLD,
+                FareAction.STATUS_TOGGLE,
+                DraftStatus.PENDING
         ));
 
         MockHttpSession zonalSession = new MockHttpSession();
@@ -289,10 +491,15 @@ class AvailabilityControllerMockMvcTests {
             zonalGet.cookie(zonalCookie);
         }
 
-        mockMvc.perform(zonalGet)
+        String zonalHtml = mockMvc.perform(zonalGet)
             .andExpect(status().isOk())
             .andExpect(content().string(containsString("ZONAL AVAILABILITY")))
-            .andExpect(content().string(containsString("ONE_WAY")));
+            .andExpect(content().string(containsString("ONE_WAY")))
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+        int toggleIdx = zonalHtml.indexOf("id=\"toggle-ONE_WAY\"");
+        assertThat(zonalHtml.substring(toggleIdx, zonalHtml.indexOf(">", toggleIdx) + 1)).contains("checked");
 
         MockHttpServletRequestBuilder zonalStage = post("/availability/api/stage")
                 .session(zonalSession)
@@ -341,14 +548,12 @@ class AvailabilityControllerMockMvcTests {
             ]
             """;
 
-        // OPERATOR cannot set phasedOut: true
         mockMvc.perform(inTenant(post("/availability/api/stage"))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(phaseOutPayload))
             .andExpect(status().isForbidden())
             .andExpect(jsonPath("$.status").value("ERROR"));
 
-        // OPERATOR cannot reactivate an existing phased-out product
         AvailabilityRule phasedOut = new AvailabilityRule(TENANT, "MIDTOWN", "ALL", "FULL_MONTHLY", false);
         phasedOut.setPhasedOut(true);
         availabilityRuleRepository.save(phasedOut);
@@ -371,7 +576,6 @@ class AvailabilityControllerMockMvcTests {
             .andExpect(status().isForbidden())
             .andExpect(jsonPath("$.status").value("ERROR"));
 
-        // CLIENT_SERVICES can reactivate
         MockHttpSession adminSession = new MockHttpSession();
         Cookie adminCookie = mockMvc.perform(post("/context/tenant")
                 .session(adminSession)

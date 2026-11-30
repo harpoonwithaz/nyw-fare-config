@@ -11,17 +11,15 @@ document.addEventListener("DOMContentLoaded", function () {
     const btnSave = document.getElementById("btnSaveAvailabilityDrafts");
     const btnDiscard = document.getElementById("discardDraftsBtn");
     const btnDiscardSaved = document.getElementById("btnDiscardSavedDrafts");
+    const btnOpenConditionModal = document.getElementById("btnOpenConditionModal");
     const changesCounter = document.getElementById("changesCounter");
     const alertBanner = document.getElementById("availabilityAlert");
     const alertText = document.getElementById("availabilityAlertText");
 
-    function getCsrfHeaders(includeJson = true) {
+    function readCsrfHeaders(includeJson = true) {
         const csrfToken = document.querySelector('meta[name="_csrf"]')?.getAttribute("content");
         const csrfHeader = document.querySelector('meta[name="_csrf_header"]')?.getAttribute("content");
-        const headers = {};
-        if (includeJson) {
-            headers["Content-Type"] = "application/json";
-        }
+        const headers = includeJson ? { "Content-Type": "application/json" } : {};
         if (csrfToken && csrfHeader) {
             headers[csrfHeader] = csrfToken;
         }
@@ -41,6 +39,49 @@ document.addEventListener("DOMContentLoaded", function () {
         alertBanner.className = `alert alert-${variant} alert-dismissible fade show mb-3 shadow-sm`;
     }
 
+    function findFirstEditableProduct() {
+        for (const row of document.querySelectorAll("tr[data-product]")) {
+            const configBtn = row.querySelector(".btn-configure-rule");
+            if (configBtn && !configBtn.disabled) {
+                return row.getAttribute("data-product");
+            }
+        }
+        return null;
+    }
+
+    function syncTopConditionModalButton() {
+        if (!btnOpenConditionModal) return;
+        const firstEditable = findFirstEditableProduct();
+        btnOpenConditionModal.disabled = firstEditable === null;
+    }
+
+    function syncSavedRowAttributes(savedDrafts) {
+        Object.values(savedDrafts).forEach(draft => {
+            const row = document.querySelector(`tr[data-product="${draft.productCode}"]`);
+            if (!row) return;
+
+            if (draft.phasedOut !== undefined && draft.phasedOut !== null) {
+                row.setAttribute("data-phased-out", String(draft.phasedOut));
+            }
+            if (draft.clearCondition) {
+                row.setAttribute("data-condition-type", "");
+                row.setAttribute("data-days", "");
+                row.setAttribute("data-start-time", "");
+                row.setAttribute("data-end-time", "");
+                row.setAttribute("data-start-date", "");
+                row.setAttribute("data-end-date", "");
+            } else if (draft.conditionType) {
+                row.setAttribute("data-condition-type", draft.conditionType);
+                row.setAttribute("data-days", Array.isArray(draft.daysOfWeek) ? draft.daysOfWeek.join(",") : "");
+                row.setAttribute("data-start-time", draft.startTime ? draft.startTime.slice(0, 5) : "");
+                row.setAttribute("data-end-time", draft.endTime ? draft.endTime.slice(0, 5) : "");
+                row.setAttribute("data-start-date", draft.startDate || "");
+                row.setAttribute("data-end-date", draft.endDate || "");
+            }
+        });
+        syncTopConditionModalButton();
+    }
+
     function ensureDraft(productCode) {
         if (!stagedAvailabilityDrafts.drafts[productCode]) {
             const toggleEl = document.getElementById(`toggle-${productCode}`);
@@ -57,7 +98,7 @@ document.addEventListener("DOMContentLoaded", function () {
         return stagedAvailabilityDrafts.drafts[productCode];
     }
 
-    // --- 1. Handle availability toggle switches ---
+    // --- 1. Availability toggle switches ---
     document.querySelectorAll(".availability-toggle").forEach(toggle => {
         toggle.addEventListener("change", function () {
             const productCode = this.getAttribute("data-product");
@@ -77,7 +118,7 @@ document.addEventListener("DOMContentLoaded", function () {
         });
     });
 
-    // --- 1b. Handle CLIENT_SERVICES permanent phase-out / reactivate toggles ---
+    // --- 1b. CLIENT_SERVICES permanent phase-out / reactivate buttons ---
     document.querySelectorAll(".phased-out-toggle").forEach(btn => {
         btn.addEventListener("click", function () {
             const productCode = this.getAttribute("data-product");
@@ -120,7 +161,7 @@ document.addEventListener("DOMContentLoaded", function () {
         });
     });
 
-    // --- 2. Modal condition builder with validation & clearCondition reset ---
+    // --- 2. Temporal Condition Builder Modal ---
     const typeRecurring = document.getElementById("typeRecurring");
     const typePromo = document.getElementById("typePromo");
     const sectionDaysOfWeek = document.getElementById("sectionDaysOfWeek");
@@ -173,6 +214,7 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     function openModalForProduct(productCode) {
+        if (!productCode) return;
         clearModalError();
         document.getElementById("modalProductCode").value = productCode;
         document.getElementById("modalTargetLabel").textContent = formatTargetLabel(productCode);
@@ -226,11 +268,13 @@ document.addEventListener("DOMContentLoaded", function () {
         updateModalVisibility(false);
     }
 
-    const btnOpenConditionModal = document.getElementById("btnOpenConditionModal");
+    syncTopConditionModalButton();
     if (btnOpenConditionModal) {
         btnOpenConditionModal.addEventListener("click", function () {
-            const firstProduct = document.querySelector("tr[data-product]")?.getAttribute("data-product") || "ADULT_ONEWAY";
-            openModalForProduct(firstProduct);
+            const targetProduct = findFirstEditableProduct();
+            if (targetProduct) {
+                openModalForProduct(targetProduct);
+            }
         });
     }
 
@@ -346,7 +390,7 @@ document.addEventListener("DOMContentLoaded", function () {
         });
     }
 
-    // --- 3. Helpers, discard & batch save to staged drafts ---
+    // --- 3. Staging, discard & save ---
     function markRowStaged(row) {
         if (!row) return;
         const stagedBadge = row.querySelector(".staged-badge");
@@ -391,7 +435,7 @@ document.addEventListener("DOMContentLoaded", function () {
             });
             fetch(`/availability/api/discard?${params.toString()}`, {
                 method: "POST",
-                headers: getCsrfHeaders(false)
+                headers: readCsrfHeaders(false)
             })
             .then(async response => {
                 const body = await response.json().catch(() => ({}));
@@ -409,7 +453,8 @@ document.addEventListener("DOMContentLoaded", function () {
 
     if (btnSave) {
         btnSave.addEventListener("click", function () {
-            const payload = Object.values(stagedAvailabilityDrafts.drafts);
+            const snapshot = { ...stagedAvailabilityDrafts.drafts };
+            const payload = Object.values(snapshot);
             if (payload.length === 0) return;
 
             btnSave.classList.add("disabled");
@@ -417,7 +462,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
             fetch("/availability/api/stage", {
                 method: "POST",
-                headers: getCsrfHeaders(true),
+                headers: readCsrfHeaders(true),
                 body: JSON.stringify(payload)
             })
             .then(async response => {
@@ -428,6 +473,7 @@ document.addEventListener("DOMContentLoaded", function () {
                 return body;
             })
             .then(data => {
+                syncSavedRowAttributes(snapshot);
                 stagedAvailabilityDrafts.isDirty = false;
                 stagedAvailabilityDrafts.drafts = {};
                 if (changesCounter) changesCounter.textContent = "0";
@@ -453,96 +499,94 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     // --- 4. Unsaved-changes navigation & filter guard ---
-    let pendingLeaveAction = null;
-    const unsavedModalEl = document.getElementById("unsavedNavigationModal");
-    const unsavedModal = unsavedModalEl ? new bootstrap.Modal(unsavedModalEl) : null;
-    const btnConfirmLeave = document.getElementById("btnConfirmLeavePage");
+    function bindNavigationGuards() {
+        let pendingLeaveAction = null;
+        const unsavedModalEl = document.getElementById("unsavedNavigationModal");
+        const unsavedModal = unsavedModalEl ? new bootstrap.Modal(unsavedModalEl) : null;
+        const btnConfirmLeave = document.getElementById("btnConfirmLeavePage");
 
-    function guardLeave(actionFn) {
-        if (!stagedAvailabilityDrafts.isDirty) {
-            actionFn();
-            return;
-        }
-        pendingLeaveAction = actionFn;
-        if (unsavedModal) {
-            unsavedModal.show();
-        } else if (window.confirm("You have unsaved availability changes that will be lost. Are you sure you want to leave?")) {
-            stagedAvailabilityDrafts.isDirty = false;
-            actionFn();
-        }
-    }
-
-    if (btnConfirmLeave) {
-        btnConfirmLeave.addEventListener("click", function () {
-            stagedAvailabilityDrafts.isDirty = false;
-            if (unsavedModal) unsavedModal.hide();
-            if (typeof pendingLeaveAction === "function") {
-                const fn = pendingLeaveAction;
-                pendingLeaveAction = null;
-                fn();
+        function guardLeave(actionFn) {
+            if (!stagedAvailabilityDrafts.isDirty) {
+                actionFn();
+                return;
             }
-        });
-    }
+            pendingLeaveAction = actionFn;
+            if (unsavedModal) {
+                unsavedModal.show();
+            } else if (window.confirm("You have unsaved availability changes that will be lost. Are you sure you want to leave?")) {
+                stagedAvailabilityDrafts.isDirty = false;
+                actionFn();
+            }
+        }
 
-    document.querySelectorAll("aside a.nav-link, aside a[href], header a[href]").forEach(link => {
-        link.addEventListener("click", function (event) {
-            const href = this.getAttribute("href");
-            if (!href || href.startsWith("#")) return;
-            if (stagedAvailabilityDrafts.isDirty) {
+        if (btnConfirmLeave) {
+            btnConfirmLeave.addEventListener("click", function () {
+                stagedAvailabilityDrafts.isDirty = false;
+                if (unsavedModal) unsavedModal.hide();
+                if (typeof pendingLeaveAction === "function") {
+                    const fn = pendingLeaveAction;
+                    pendingLeaveAction = null;
+                    fn();
+                }
+            });
+        }
+
+        document.querySelectorAll("aside a.nav-link, aside a[href], header a[href]").forEach(link => {
+            link.addEventListener("click", function (event) {
+                const href = this.getAttribute("href");
+                if (!href || href.startsWith("#") || !stagedAvailabilityDrafts.isDirty) return;
                 event.preventDefault();
-                guardLeave(() => {
-                    window.location.href = href;
-                });
-            }
+                guardLeave(() => { window.location.href = href; });
+            });
         });
-    });
 
-    const filterForm = document.getElementById("availabilityFilterForm");
-    const siteSelect = document.getElementById("siteSelect");
-    const destSelect = document.getElementById("destSelect");
-    const pricingDateInput = document.getElementById("pricingDateInput");
-
-    [siteSelect, destSelect, pricingDateInput].forEach(control => {
-        if (!control || !filterForm) return;
-        let previousValue = control.value;
-        control.addEventListener("focus", () => { previousValue = control.value; });
-        control.addEventListener("change", function () {
-            if (stagedAvailabilityDrafts.isDirty) {
+        const filterForm = document.getElementById("availabilityFilterForm");
+        ["siteSelect", "destSelect", "pricingDateInput"].forEach(id => {
+            const control = document.getElementById(id);
+            if (!control || !filterForm) return;
+            let previousValue = control.value;
+            control.addEventListener("focus", () => { previousValue = control.value; });
+            control.addEventListener("change", function () {
+                if (!stagedAvailabilityDrafts.isDirty) {
+                    filterForm.submit();
+                    return;
+                }
                 const nextValue = control.value;
                 control.value = previousValue;
                 guardLeave(() => {
                     control.value = nextValue;
                     filterForm.submit();
                 });
-            } else {
-                filterForm.submit();
-            }
+            });
         });
-    });
 
-    const tenantSelect = document.getElementById("globalTenantSelect");
-    if (tenantSelect && tenantSelect.form) {
-        let prevTenant = tenantSelect.value;
-        tenantSelect.addEventListener("focus", () => { prevTenant = tenantSelect.value; });
-        tenantSelect.onchange = null;
-        tenantSelect.addEventListener("change", function () {
-            if (stagedAvailabilityDrafts.isDirty) {
+        const tenantSelect = document.getElementById("globalTenantSelect");
+        if (tenantSelect && tenantSelect.form) {
+            let prevTenant = tenantSelect.value;
+            tenantSelect.addEventListener("focus", () => { prevTenant = tenantSelect.value; });
+            tenantSelect.onchange = null;
+            tenantSelect.removeAttribute("onchange");
+            tenantSelect.addEventListener("change", function () {
+                if (!stagedAvailabilityDrafts.isDirty) {
+                    tenantSelect.form.submit();
+                    return;
+                }
                 const nextTenant = tenantSelect.value;
                 tenantSelect.value = prevTenant;
                 guardLeave(() => {
                     tenantSelect.value = nextTenant;
                     tenantSelect.form.submit();
                 });
-            } else {
-                tenantSelect.form.submit();
+            });
+        }
+
+        window.addEventListener("beforeunload", function (event) {
+            if (stagedAvailabilityDrafts.isDirty) {
+                event.preventDefault();
+                event.returnValue = "";
             }
         });
     }
 
-    window.addEventListener("beforeunload", function (event) {
-        if (stagedAvailabilityDrafts.isDirty) {
-            event.preventDefault();
-            event.returnValue = "";
-        }
-    });
+    bindNavigationGuards();
 });
