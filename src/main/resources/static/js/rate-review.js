@@ -57,8 +57,11 @@
       const tierChanges = typeof draftManager.getPendingTierChanges === "function"
         ? draftManager.getPendingTierChanges()
         : [];
+      const createdTiers = typeof draftManager.getPendingCreatedTiers === "function"
+        ? draftManager.getPendingCreatedTiers()
+        : [];
 
-      if (tierChanges.length === 0 || !table) {
+      if ((tierChanges.length === 0 && createdTiers.length === 0) || !table) {
         return [];
       }
 
@@ -66,30 +69,88 @@
       tierChanges.forEach(function (tierChange) {
         const code = normalizeTierCode(tierChange.tierCode);
         if (code) {
-          tierMap.set(code, tierChange);
+          tierMap.set(code, {
+            ...tierChange,
+            actionType: tierChange.actionType || "GLOBAL_TIER"
+          });
+        }
+      });
+
+      const createdMap = new Map();
+      createdTiers.forEach(function (createdTier) {
+        const code = normalizeTierCode(createdTier.tierCode);
+        if (code) {
+          const entry = {
+            ...createdTier,
+            actionType: "TIER_CREATE"
+          };
+          createdMap.set(code, entry);
+          tierMap.set(code, entry);
         }
       });
 
       const expanded = [];
-      const cells = Array.from(table.querySelectorAll("td.fare-cell-container[data-tier-code]"));
+      const seenCoords = new Set();
+      const cells = Array.from(table.querySelectorAll("td.fare-cell-container"));
+      const cellByCoord = new Map();
 
       cells.forEach(function (cell) {
+        const origin = cell.dataset.rowKey || "";
+        const destination = cell.dataset.colKey || "";
+        if (origin && destination) {
+          cellByCoord.set(origin + "::" + destination, cell);
+        }
+
         if (cell.dataset.status !== "ACTIVE") return;
 
         const cellTierCode = normalizeTierCode(cell.dataset.tierCode);
+        if (!cellTierCode) return;
+
         const tierChange = tierMap.get(cellTierCode);
         if (!tierChange) return;
 
+        seenCoords.add(origin + "::" + destination);
         expanded.push({
           gridMode: "ZONAL",
           tenantCode: tenantCode,
           product: filterValue || tierChange.product || "",
-          origin: cell.dataset.rowKey || "",
-          destination: cell.dataset.colKey || "",
+          origin: origin,
+          destination: destination,
           tierCode: cellTierCode,
           tierName: tierChange.displayName || cellTierCode,
           originalValue: cell.dataset.originalPrice ?? tierChange.originalValue,
-          newValue: tierChange.newValue
+          newValue: tierChange.newValue,
+          actionType: tierChange.actionType || "GLOBAL_TIER"
+        });
+      });
+
+      createdMap.forEach(function (createdTier, code) {
+        if (!Array.isArray(createdTier.pairs)) return;
+
+        createdTier.pairs.forEach(function (pair) {
+          const origin = String(pair?.rowKey ?? pair?.origin ?? "").trim();
+          const destination = String(pair?.colKey ?? pair?.destination ?? "").trim();
+          if (!origin || !destination) return;
+
+          const coordKey = origin + "::" + destination;
+          if (seenCoords.has(coordKey)) return;
+
+          const matchingCell = cellByCoord.get(coordKey);
+          if (matchingCell && matchingCell.dataset.status !== "ACTIVE") return;
+
+          seenCoords.add(coordKey);
+          expanded.push({
+            gridMode: "ZONAL",
+            tenantCode: tenantCode,
+            product: filterValue || createdTier.product || "",
+            origin: origin,
+            destination: destination,
+            tierCode: code,
+            tierName: createdTier.displayName || code,
+            originalValue: matchingCell?.dataset.originalPrice ?? createdTier.originalValue,
+            newValue: createdTier.newValue,
+            actionType: "TIER_CREATE"
+          });
         });
       });
 
@@ -265,6 +326,8 @@
           throw new Error("A pending rate tier change contains invalid information.");
         }
 
+        const actionType = entry.actionType === "TIER_CREATE" ? "TIER_CREATE" : "GLOBAL_TIER";
+
         return {
           tenantCode: tenantCode,
           gridMode: "ZONAL",
@@ -273,7 +336,7 @@
           productCode: filterValue,
           newPrice: newPrice,
           targetStatus: "ACTIVE",
-          actionType: "GLOBAL_TIER",
+          actionType: actionType,
           tierCode: tierCode
         };
       });

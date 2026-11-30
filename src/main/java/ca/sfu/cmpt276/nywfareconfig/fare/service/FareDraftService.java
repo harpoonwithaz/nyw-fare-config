@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -94,33 +95,64 @@ public class FareDraftService {
         List<FareDraft> existingPending = fareDraftRepository.findByTenantCodeAndDraftStatus(
                 tenantCode, DraftStatus.PENDING);
         Map<String, FareDraft> existingByCoord = new HashMap<>();
+        Map<String, Set<String>> existingTierCodesByProduct = new HashMap<>();
         for (FareDraft draft : existingPending) {
             String key = FareService.coordinateKey(
                     draft.getOriginIdentifier(),
                     draft.getDestIdentifier(),
                     draft.getProductCode());
             existingByCoord.put(key, draft);
+            if (draft.getProductCode() != null && draft.getTierCode() != null && !draft.getTierCode().isBlank()) {
+                existingTierCodesByProduct
+                        .computeIfAbsent(draft.getProductCode().trim().toUpperCase(Locale.ROOT), k -> new HashSet<>())
+                        .add(draft.getTierCode().trim().toUpperCase(Locale.ROOT));
+            }
         }
 
         // Batch-hydrates Zonal baseline rules once per distinct product in the payload
         Map<String, FareRule> zonalBaselinesByCoord = new HashMap<>();
         if (gridMode == GridMode.ZONAL) {
             Map<String, Set<FareService.ZonePair>> zonePairsByProduct = new LinkedHashMap<>();
+            Set<String> productsCreatingTiers = new HashSet<>();
             for (FareChangeRequest req : deduplicatedRequests.values()) {
                 String normalizedProduct = req.getProductCode().trim().toUpperCase(Locale.ROOT);
                 zonePairsByProduct
                         .computeIfAbsent(normalizedProduct, k -> new LinkedHashSet<>())
                         .add(new FareService.ZonePair(req.getOriginIdentifier(), req.getDestIdentifier()));
+                if (req.getActionType() == FareAction.TIER_CREATE) {
+                    productsCreatingTiers.add(normalizedProduct);
+                }
             }
 
             String effectivePricingDate = hasPricingDate ? pricingDate : null;
             for (Map.Entry<String, Set<FareService.ZonePair>> entry : zonePairsByProduct.entrySet()) {
-                Map<String, FareRule> batchRules = fareService.getBaselineZonalFareRulesForCoordinates(
-                        activeTenant,
-                        entry.getKey(),
-                        entry.getValue(),
-                        effectivePricingDate);
-                zonalBaselinesByCoord.putAll(batchRules);
+                String product = entry.getKey();
+                if (productsCreatingTiers.contains(product)) {
+                    List<FareRule> fullBaselineRules = fareService.getBaselineZonalFareRules(
+                            tenantCode,
+                            product,
+                            effectivePricingDate,
+                            FareService.DEFAULT_FARE_CLASS);
+                    Set<String> knownTiers = existingTierCodesByProduct.computeIfAbsent(product, k -> new HashSet<>());
+                    for (FareRule rule : fullBaselineRules) {
+                        zonalBaselinesByCoord.put(
+                                FareService.coordinateKey(
+                                        rule.getOriginIdentifier(),
+                                        rule.getDestIdentifier(),
+                                        rule.getProductCode()),
+                                rule);
+                        if (rule.getTierCode() != null && !rule.getTierCode().isBlank()) {
+                            knownTiers.add(rule.getTierCode().trim().toUpperCase(Locale.ROOT));
+                        }
+                    }
+                } else {
+                    Map<String, FareRule> batchRules = fareService.getBaselineZonalFareRulesForCoordinates(
+                            activeTenant,
+                            product,
+                            entry.getValue(),
+                            effectivePricingDate);
+                    zonalBaselinesByCoord.putAll(batchRules);
+                }
             }
         }
 
@@ -197,8 +229,19 @@ public class FareDraftService {
                     ? req.getTierCode().trim().toUpperCase(Locale.ROOT)
                     : baselineRule.getTierCode();
 
+            if (req.getActionType() == FareAction.TIER_CREATE) {
+                validateTierCreateRequest(
+                        gridMode,
+                        req,
+                        baselineRule,
+                        resolvedTierCode,
+                        normalizedNewPrice,
+                        existingTierCodesByProduct);
+            }
+
             // Self-canceling edit guard: if edited back to baseline price and status, delete existing draft
-            if (isSamePrice(normalizedNewPrice, originalPrice)
+            if (req.getActionType() != FareAction.TIER_CREATE
+                    && isSamePrice(normalizedNewPrice, originalPrice)
                     && req.getTargetStatus() == baselineRule.getStatus()) {
                 if (existingDraft != null) {
                     toDelete.add(existingDraft);
@@ -260,5 +303,40 @@ public class FareDraftService {
             return false;
         }
         return a.compareTo(b) == 0;
+    }
+
+    private void validateTierCreateRequest(
+            GridMode gridMode,
+            FareChangeRequest req,
+            FareRule baselineRule,
+            String resolvedTierCode,
+            BigDecimal normalizedNewPrice,
+            Map<String, Set<String>> existingTierCodesByProduct) {
+        if (gridMode != GridMode.ZONAL) {
+            throw new IllegalArgumentException("Rate tier creation is only supported in Zonal mode.");
+        }
+        if (resolvedTierCode == null || !resolvedTierCode.matches("^TIER_[A-Z0-9_]+$")) {
+            throw new IllegalArgumentException(
+                    "A valid tier code (e.g., TIER_D) is required when creating a rate tier.");
+        }
+        String product = baselineRule.getProductCode().trim().toUpperCase(Locale.ROOT);
+        if (existingTierCodesByProduct.getOrDefault(product, Set.of()).contains(resolvedTierCode)) {
+            throw new IllegalArgumentException(
+                    "Tier code " + resolvedTierCode + " already exists for product " + product + ".");
+        }
+        if (req.getTargetStatus() != FareStatus.ACTIVE
+                || normalizedNewPrice == null
+                || normalizedNewPrice.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new IllegalArgumentException(
+                    "New rate tiers must have an ACTIVE status and a price greater than $0.00.");
+        }
+        if (baselineRule.getStatus() != FareStatus.ACTIVE) {
+            throw new IllegalArgumentException(String.format(
+                    "Zone pair %s -> %s (%s) is %s and cannot be assigned to a new rate tier.",
+                    baselineRule.getOriginIdentifier(),
+                    baselineRule.getDestIdentifier(),
+                    baselineRule.getProductCode(),
+                    baselineRule.getStatus()));
+        }
     }
 }

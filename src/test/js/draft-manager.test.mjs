@@ -128,7 +128,11 @@ describe('DraftStateManager Unit Tests', () => {
 
   it('applies .table-warning / .cell-draft classes, mounts revert button, and syncs toolbar when DOM is present', () => {
     const classes = new Set(['fare-cell-container']);
-    const valueSpan = { textContent: '$13.25', hidden: false };
+    const valueSpan = {
+      textContent: '$13.25',
+      hidden: false,
+      classList: { add: () => {}, remove: () => {}, contains: () => false }
+    };
     let appendedBtn = null;
 
     const mockCell = {
@@ -367,7 +371,10 @@ describe('DraftStateManager Unit Tests', () => {
       };
 
       const matrixCellClasses = makeClassList(['fare-cell-container']);
-      const matrixSpan = { textContent: '$4.00' };
+      const matrixSpan = {
+        textContent: '$4.00',
+        classList: { add: () => {}, remove: () => {}, contains: () => false }
+      };
       const matrixCell = {
         dataset: {
           rowKey: 'Zone A',
@@ -463,6 +470,70 @@ describe('DraftStateManager Unit Tests', () => {
       assert.equal(modalCounterBadge.textContent, '0');
       assert.equal(discardBtn.disabled, true);
       assert.equal(saveBtn.disabled, true);
+    });
+
+    it('creates and edits an in-memory tier, then reverts it without affecting the count twice', () => {
+      delete globalThis.document;
+
+      assert.equal(DraftStateManager.stageCreatedTier({
+        tierCode: 'TIER_D',
+        displayName: 'Peak Tier',
+        newValue: '6.75',
+        pairs: [{ rowKey: 'Zone A', colKey: 'Zone B' }]
+      }), true);
+
+      assert.equal(DraftStateManager.getCreatedTierCount(), 1);
+      assert.equal(DraftStateManager.getDraftCount(), 1);
+      assert.equal(DraftStateManager.hasCreatedTier('tier_d'), true);
+
+      const [createdTier] = DraftStateManager.getPendingCreatedTiers();
+      assert.equal(createdTier.tierCode, 'TIER_D');
+      assert.equal(createdTier.displayName, 'Peak Tier');
+      assert.equal(createdTier.newValue, '6.75');
+      assert.equal(createdTier.assignments.length, 1);
+
+      assert.equal(DraftStateManager.stageTierChange({
+        tierCode: 'TIER_D',
+        newValue: '7.25'
+      }), true);
+      assert.equal(DraftStateManager.getPendingCreatedTiers()[0].newValue, '7.25');
+
+      assert.equal(DraftStateManager.revertTier('TIER_D'), true);
+      assert.equal(DraftStateManager.revertTier('TIER_D'), false);
+      assert.equal(DraftStateManager.getCreatedTierCount(), 0);
+      assert.equal(DraftStateManager.getDraftCount(), 0);
+      assert.equal(DraftStateManager.isDirty(), false);
+    });
+
+    it('rejects invalid created tiers and transfers a zone pair between created tiers', () => {
+      delete globalThis.document;
+
+      assert.equal(DraftStateManager.stageCreatedTier({
+        tierCode: 'TIER_D', newValue: '0', pairs: [{ rowKey: 'A', colKey: 'B' }]
+      }), false);
+      assert.equal(DraftStateManager.stageCreatedTier({
+        tierCode: 'TIER_D', newValue: '5.00', pairs: []
+      }), false);
+
+      assert.equal(DraftStateManager.stageCreatedTier({
+        tierCode: 'TIER_D', newValue: '5.00', pairs: [{ rowKey: 'A', colKey: 'B' }]
+      }), true);
+      assert.equal(DraftStateManager.stageCreatedTier({
+        tierCode: 'TIER_E', newValue: '6.00', pairs: [{ rowKey: 'A', colKey: 'B' }]
+      }), true);
+
+      assert.equal(DraftStateManager.hasCreatedTier('TIER_D'), false);
+      assert.equal(DraftStateManager.hasCreatedTier('TIER_E'), true);
+      assert.equal(DraftStateManager.getCreatedTierCount(), 1);
+
+      const [tierE] = DraftStateManager.getPendingCreatedTiers();
+      assert.equal(tierE.assignments.length, 1);
+      assert.equal(tierE.assignments[0].rowKey, 'A');
+      assert.equal(tierE.assignments[0].colKey, 'B');
+
+      assert.equal(DraftStateManager.discardAll(), true);
+      assert.equal(DraftStateManager.getCreatedTierCount(), 0);
+      assert.equal(DraftStateManager.isDirty(), false);
     });
   });
 });
