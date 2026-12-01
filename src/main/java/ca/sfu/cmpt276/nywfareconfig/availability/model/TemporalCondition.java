@@ -32,23 +32,32 @@ public class TemporalCondition {
 
     public TemporalCondition() {}
 
-    public boolean isActiveAt(LocalDateTime dt) {
-        if ("TEMPORARY_PROMO".equals(conditionType)) {
-            LocalDate date = dt.toLocalDate();
+    public boolean isActiveOnDate(LocalDate date) {
+        if (date == null) {
+            return true;
+        }
+        if ("TEMPORARY_PROMO".equalsIgnoreCase(conditionType)) {
             if (startDate != null && date.isBefore(startDate)) return false;
             if (endDate != null && date.isAfter(endDate)) return false;
+            return true;
         }
-
         if (daysOfWeek != null && !daysOfWeek.isEmpty()) {
-            int currentDay = dt.getDayOfWeek().getValue();
-            if (!daysOfWeek.contains(currentDay)) return false;
+            return daysOfWeek.contains(date.getDayOfWeek().getValue());
         }
+        return true;
+    }
 
+    public boolean isActiveAt(LocalDateTime dt) {
+        if (dt == null) {
+            return true;
+        }
+        if (!isActiveOnDate(dt.toLocalDate())) {
+            return false;
+        }
         if (startTime != null && endTime != null) {
             LocalTime time = dt.toLocalTime();
             if (time.isBefore(startTime) || time.isAfter(endTime)) return false;
         }
-
         return true;
     }
 
