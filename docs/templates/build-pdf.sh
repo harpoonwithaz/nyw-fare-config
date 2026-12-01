@@ -13,5 +13,5 @@ pandoc [0-9]*.md \
   --pdf-engine=weasyprint \
   --css="$SCRIPT_DIR/pdf-style.css" \
   --resource-path="$DOCS_DIR/requirements:$DOCS_DIR/requirements/assets" \
-  --metadata title="Requirements Document — Iteration 2" \
-  -o "$DOCS_DIR/releases/requirements-iteration2.pdf"
+  --metadata title="Requirements Document — Iteration 3" \
+  -o "$DOCS_DIR/releases/requirements-iteration3.pdf"
