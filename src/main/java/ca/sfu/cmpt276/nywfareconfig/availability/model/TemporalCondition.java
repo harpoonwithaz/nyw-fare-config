@@ -4,6 +4,7 @@ import jakarta.persistence.*;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.util.ArrayList;
 import java.util.List;
 
 @Entity
@@ -21,7 +22,7 @@ public class TemporalCondition {
     @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(name = "temporal_condition_days", joinColumns = @JoinColumn(name = "condition_id"))
     @Column(name = "day_of_week")
-    private List<Integer> daysOfWeek; // 1 = Mon, 7 = Sun
+    private List<Integer> daysOfWeek = new ArrayList<>(); // 1 = Mon, 7 = Sun
 
     private LocalTime startTime;
     private LocalTime endTime;
@@ -31,27 +32,35 @@ public class TemporalCondition {
 
     public TemporalCondition() {}
 
-    public boolean isActiveAt(LocalDateTime dt) {
-        if ("TEMPORARY_PROMO".equals(conditionType)) {
-            LocalDate date = dt.toLocalDate();
+    public boolean isActiveOnDate(LocalDate date) {
+        if (date == null) {
+            return true;
+        }
+        if ("TEMPORARY_PROMO".equalsIgnoreCase(conditionType)) {
             if (startDate != null && date.isBefore(startDate)) return false;
             if (endDate != null && date.isAfter(endDate)) return false;
+            return true;
         }
-
         if (daysOfWeek != null && !daysOfWeek.isEmpty()) {
-            int currentDay = dt.getDayOfWeek().getValue();
-            if (!daysOfWeek.contains(currentDay)) return false;
+            return daysOfWeek.contains(date.getDayOfWeek().getValue());
         }
+        return true;
+    }
 
+    public boolean isActiveAt(LocalDateTime dt) {
+        if (dt == null) {
+            return true;
+        }
+        if (!isActiveOnDate(dt.toLocalDate())) {
+            return false;
+        }
         if (startTime != null && endTime != null) {
             LocalTime time = dt.toLocalTime();
             if (time.isBefore(startTime) || time.isAfter(endTime)) return false;
         }
-
         return true;
     }
 
-    // Getters & Setters
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
 
@@ -62,7 +71,9 @@ public class TemporalCondition {
     public void setConditionType(String conditionType) { this.conditionType = conditionType; }
 
     public List<Integer> getDaysOfWeek() { return daysOfWeek; }
-    public void setDaysOfWeek(List<Integer> daysOfWeek) { this.daysOfWeek = daysOfWeek; }
+    public void setDaysOfWeek(List<Integer> daysOfWeek) {
+        this.daysOfWeek = daysOfWeek != null ? new ArrayList<>(daysOfWeek) : new ArrayList<>();
+    }
 
     public LocalTime getStartTime() { return startTime; }
     public void setStartTime(LocalTime startTime) { this.startTime = startTime; }
