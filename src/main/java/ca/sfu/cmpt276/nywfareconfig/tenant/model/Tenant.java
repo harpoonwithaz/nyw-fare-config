@@ -111,6 +111,10 @@ public class Tenant implements Serializable {
     }
 
     // Methods for thymeleaf
+    public boolean isSandbox() {
+        return "NYW_SANDBOX".equals(code);
+    }
+
     public boolean isOdMode() {
         return gridMode == GridMode.OD;
     }
