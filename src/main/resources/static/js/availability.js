@@ -1,7 +1,7 @@
 document.addEventListener("DOMContentLoaded", function () {
     const tableEl = document.getElementById("availabilityTable");
     const stagedAvailabilityDrafts = {
-        siteCode: tableEl?.getAttribute("data-site") || "MIDTOWN",
+        siteCode: tableEl?.getAttribute("data-site") || "",
         destCode: tableEl?.getAttribute("data-dest") || "ALL",
         routeCode: tableEl?.getAttribute("data-route") || "ALL",
         drafts: {},
@@ -60,6 +60,8 @@ document.addEventListener("DOMContentLoaded", function () {
             const row = document.querySelector(`tr[data-product="${draft.productCode}"]`);
             if (!row) return;
 
+            const isPhasedOut = Boolean(draft.phasedOut);
+            row.setAttribute("data-base-available", String(Boolean(!isPhasedOut && draft.available)));
             if (draft.phasedOut !== undefined && draft.phasedOut !== null) {
                 row.setAttribute("data-phased-out", String(draft.phasedOut));
             }
@@ -87,11 +89,16 @@ document.addEventListener("DOMContentLoaded", function () {
             const toggleEl = document.getElementById(`toggle-${productCode}`);
             const row = document.querySelector(`tr[data-product="${productCode}"]`);
             const isPhasedOut = row?.getAttribute("data-phased-out") === "true";
+            const baseAvailableAttr = row?.getAttribute("data-base-available");
+            const baseAvailable = baseAvailableAttr !== null
+                ? baseAvailableAttr === "true"
+                : (toggleEl ? toggleEl.checked : true);
+
             stagedAvailabilityDrafts.drafts[productCode] = {
                 siteCode: stagedAvailabilityDrafts.siteCode,
                 routeCode: stagedAvailabilityDrafts.routeCode,
                 productCode: productCode,
-                available: toggleEl ? toggleEl.checked : true,
+                available: baseAvailable,
                 phasedOut: isPhasedOut
             };
         }
@@ -289,7 +296,9 @@ document.addEventListener("DOMContentLoaded", function () {
     if (btnApplyCondition) {
         btnApplyCondition.addEventListener("click", function () {
             clearModalError();
-            const productCode = document.getElementById("modalProductCode").value;
+            const productCode = document.getElementById("modalProductCode")?.value?.trim() || "";
+            if (!productCode) return;
+
             const conditionType = document.querySelector('input[name="conditionType"]:checked')?.value || "RECURRING_WEEKLY";
 
             const selectedDays = Array.from(document.querySelectorAll(".day-checkbox:checked"))
@@ -359,7 +368,9 @@ document.addEventListener("DOMContentLoaded", function () {
     if (btnClearCondition) {
         btnClearCondition.addEventListener("click", function () {
             clearModalError();
-            const productCode = document.getElementById("modalProductCode").value;
+            const productCode = document.getElementById("modalProductCode")?.value?.trim() || "";
+            if (!productCode) return;
+
             const draft = ensureDraft(productCode);
             draft.clearCondition = true;
             draft.conditionType = null;

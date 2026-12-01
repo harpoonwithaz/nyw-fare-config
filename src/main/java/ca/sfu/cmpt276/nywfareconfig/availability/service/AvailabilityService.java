@@ -66,10 +66,6 @@ public class AvailabilityService {
         this.actorService = actorService;
     }
 
-    /**
-     * Single-pass page hydration: fetches sites, products, and RT-<origin> at most once per request
-     * and caches destination simulations so selected routes are never simulated twice.
-     */
     @Transactional(readOnly = true)
     public AvailabilityPageData loadAvailabilityPage(Tenant tenant,
                                                      String candidateSite,
@@ -317,8 +313,6 @@ public class AvailabilityService {
                     originRateTable, precomputedDestSims, formattedAt, baselineAvailable, statusReasons);
         }
 
-        // Overlay pending O-D FareDrafts only when both origin and specific destination match
-        // (Zonal FareDrafts are zone-pair scoped and never overwrite station-wide availability)
         String selectedDest = extractDestinationFromRoute(normalizedRoute);
         if (tenant.getGridMode() == GridMode.OD && selectedDest != null) {
             List<FareDraft> tenantFareDrafts = fareDraftRepository.findByTenantCodeAndDraftStatus(
@@ -348,7 +342,6 @@ public class AvailabilityService {
             }
         }
 
-        // Load PostgreSQL AvailabilityRules: terminal-wide (ALL) overlaid by route-specific rules
         List<AvailabilityRule> siteRules = availabilityRuleRepository.findByTenantCodeAndSiteCode(normalizedTenant, normalizedSite);
         Map<String, AvailabilityRule> effectiveRules = new LinkedHashMap<>();
         for (AvailabilityRule rule : siteRules) {
@@ -364,6 +357,7 @@ public class AvailabilityService {
             }
         }
 
+        Map<String, Boolean> baseAvailability = new LinkedHashMap<>();
         Map<String, Boolean> effectiveAvailability = new LinkedHashMap<>();
         Map<String, String> conditionSummaries = new LinkedHashMap<>();
         Map<String, String> conditionTypes = new LinkedHashMap<>();
@@ -378,7 +372,8 @@ public class AvailabilityService {
 
         for (String prod : rawProductCodes) {
             AvailabilityRule rule = effectiveRules.get(prod);
-            boolean isAvail = baselineAvailable.getOrDefault(prod, false);
+            boolean baseAvail = baselineAvailable.getOrDefault(prod, false);
+            boolean isAvail = baseAvail;
 
             if (rule != null) {
                 if (rule.isPendingPublish()) {
@@ -386,10 +381,12 @@ public class AvailabilityService {
                 }
                 if (rule.isPhasedOut()) {
                     phasedOutProducts.add(prod);
+                    baseAvail = false;
                     isAvail = false;
                     statusReasons.put(prod, "PHASED_OUT");
                 } else {
-                    isAvail = rule.isAvailable();
+                    baseAvail = rule.isAvailable();
+                    isAvail = baseAvail;
                     statusReasons.put(prod, isAvail ? "AVAILABLE" : "UNAVAILABLE");
                 }
 
@@ -405,10 +402,10 @@ public class AvailabilityService {
                 }
             }
 
+            baseAvailability.put(prod, baseAvail);
             effectiveAvailability.put(prod, isAvail);
         }
 
-        // Sort: active products first, closed-on-date / phased-out / unavailable below, preserving catalog order within ties
         List<String> sortedProducts = new ArrayList<>(rawProductCodes);
         sortedProducts.sort(Comparator
                 .comparing((String p) -> !Boolean.TRUE.equals(effectiveAvailability.get(p)))
@@ -421,6 +418,7 @@ public class AvailabilityService {
                 normalizedRoute,
                 sortedProducts,
                 productNames,
+                baseAvailability,
                 effectiveAvailability,
                 statusReasons,
                 conditionSummaries,
