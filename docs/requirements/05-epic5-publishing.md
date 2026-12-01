@@ -1,88 +1,98 @@
 ## Epic 5: Configuration Review, Validation, and Publishing
 
-::: {.it2-added}
 ### Story 5.1: View Pending Configuration Changes
-:::
 
 - **GitHub Issue Title:** `[Epic 5] View Pending Configuration Changes`
-- **Iteration:** <span class="it2-modified">2 (Fare-draft review implemented; published-baseline and availability comparison deferred to Iteration 3)</span>
+- **Iteration:** <span class="it3-modified">2-3 (Fare-draft review implemented in iteration 2; availaibility draft review and publishing integration implemented in Iteration 3)</span>
 - **Story Points:** `3`
-- **Story Description:** <span class="it2-modified">As an authenticated NY Waterway Operator, I want to review pending fare configuration drafts before publication, so that I can verify proposed price changes without modifying the published catalog.</span>
+- **Story Description:** <span class="it3-modified">As an authenticated NY Waterway Operator, I want to review pending fare and availaibility configuration drafts before publication, so that I can verify configuration changes without modifying the published catalog.</span>
 - **Actors / Personas:** Authenticated Operator (`OPERATOR`), Caracal Administrator (`CLIENT_SERVICES`).
 
 #### Preconditions & Triggers
 
 - **Precondition:** The user is authenticated and has access to the Review & Publish page.
 - **Precondition:** Pending fare drafts, if any, are stored in the application's PostgreSQL database for the selected tenant.
-- **Trigger:** <span class="it2-modified">The user opens the Review & Publish page (`GET /publishing/review`).</span>
+- **Trigger:** The user opens the Review & Publish page (`GET /publishing/review`).
 
 #### Actions / Postconditions
 
-- **Action:** <span class="it2-added">The Spring Boot backend retrieves tenant-specific pending drafts using `FareDraftService` and prepares the review data through `StagingService`.</span>
-- **Action:** <span class="it2-added">The page displays changed fare entries, including origin, destination, product, original rate, staged draft rate, and status.</span>
-- **Action:** <span class="it2-added">Both multi-origin and zonal fare drafts are supported.</span>
-- **Action:** <span class="it2-added">The pending-changes API (`GET /api/publishing/pending-changes`) supplies review data to the frontend.</span>
+- **Action:** Spring Boot backend retrieves tenant-specific pending drafts using `FareDraftService` and prepares the review data through `StagingService`.
+- **Action:** The page displays changed fare entries, including origin, destination, product, original rate, staged draft rate, and status.
+- **Action:** Both multi-origin and zonal fare drafts are supported.
+- **Action:** The pending-changes API (`GET /api/publishing/pending-changes`) supplies review data to the frontend.
+- **Action:** <span class="it3-added">The backend retrieves pending availability rules through `AvailabilityRuleRepository` using the selected tenant code and pending publication status.</span>
+- **Action:** <span class="it3-added">The page displays availability changes, including the affected terminal, route scope, product, and proposed availability status.</span>
+- **Action:** <span class="it3-added">The page displays individual fare and availability change counts and a combined pending-change count.</span>
+- **Action:** <span class="it3-added">Availability changes outside the supported publishing scope are identified in the review interface.</span>
 - **Postcondition:** The user can inspect pending changes without publishing them.
 - **Postcondition:** If no changed drafts exist, the page displays an empty-state message.
-- **Postcondition:** <span class="it2-modified">Publication remains disabled in Iteration 2. The original price stored with a draft is not claimed to be a verified Caracal published baseline.</span>
+- **Postcondition:** <span class="it3-modified">Authorized administrators can initiate the publication workflow described in Story 5.3.</span>
 
 #### Acceptance Criteria
 
 1. Authenticated users with the appropriate roles can access the Review & Publish page. Unauthenticated users must log in before accessing it.
-2. <span class="it2-added">The review lists pending fare changes for the selected tenant from locally staged PostgreSQL records.</span>
-3. <span class="it2-added">Each changed fare row displays the tenant, fare mode, origin, destination, product, original rate, staged draft rate, and status, as applicable.</span>
-4. <span class="it2-modified">Only changed fare drafts are displayed, with no "Show Changed Only" toggle.</span>
-5. <span class="it2-added">Both multi-origin and zonal fare drafts are represented correctly.</span>
+2. The review lists pending fare changes for the selected tenant from locally staged PostgreSQL records.
+3. Each changed fare row displays the tenant, fare mode, origin, destination, product, original rate, staged draft rate, and status, as applicable.
+4. Changed fare drafts are identifiable in the review interface.
+5. Both multi-origin and zonal fare drafts are represented correctly.
 6. If no pending changed fares exist, the application displays an appropriate empty-state message.
 7. Configuration retrieval and preparation are performed server-side through Java services. JavaScript handles frontend rendering and interactions.
 8. Viewing pending changes does not modify drafts or publish configuration data.
-9. <span class="it2-modified">Schedule and availability draft review is not yet available. The page displays a placeholder instead of mock configuration changes.</span>
-10. <span class="it2-modified">Direct comparison with a reliable published Caracal baseline, broader availability comparison, and publication remain deferred to Iteration 3.</span>
+9. <span class="it3-added">Pending availability changes are retrieved from PostgreSQL and displayed alongside fare changes.</span>
+10. <span class="it3-added">The combined pending-change count reflects both fare and availability drafts.</span>
+11. <span class="it3-added">The review interface identifies availability changes that are outside the supported publication scope.</span>
+12. <span class="it3-added">Authorized administrators can proceed to the publication workflow.</span>
 
 #### UI Mockup
 
 ```text
 Review & Publish - NYW_SANDBOX
 
-Total Pending Changes: 2
+Total Pending Changes: 3
 Fare Changes: 2
+Availability changes: 1
 
-Tenant       Mode    Origin    Destination  Product  Original Rate  Staged Draft  Status
----------------------------------------------------------------------------------------
-NYW_SANDBOX  OD      EDGEWTR   MIDTOWN      Adult    $13.25         $14.00        Changed
-NYW_SANDBOX  ZONAL   -         -            Pass     $25.00         $27.00        Changed
+Fare Changes:
+Origin    Destination  Product       Original   Staged
+HOB14ST   BROOKFD      ADULT_ONEWAY   $12.75     $12.00
+HOB14ST   BROOKFD      FULL_10TRIP    $116.50    $110.00
 
-Schedule & Availability:
-Draft review is not yet available.
+Availability Changes:
+Terminal  Route Scope  Product       Proposed Status
+BELFORD   ALL          BIKE_ONEWAY   Not Available
 
-Publishing: Disabled
+[Publish Configuration]
 ```
 
 *Illustrative values only; not actual database records.*
 
 #### Test Scenarios
 
-- **Manual (Success):** Stage a changed fare draft, open the Review & Publish page, and verify that the original and staged prices appear side by side.
-- **Manual (Multi-origin / Zonal):** Stage both fare modes and verify that each appears with the correct fields.
-- **Manual (No Changes):** Open the Review & Publish page with no changed pending drafts for the selected tenant. Verify that the appropriate empty-state message appears.
-- **Manual (Read-only):** Open the review page and confirm that viewing pending changes does not modify or publish configuration data.
-- **Manual (Access Control):** Verify that authenticated users with the appropriate roles can access the page and unauthenticated users must log in.
-- **Automated (Spring MVC Test):** Use JUnit and `MockMvc` to verify that the pending-changes API returns the expected data using a mocked `StagingService`. Verify authentication behavior.
-- **Automated (Backend Service Test):** Verify that `StagingService` maps pending drafts correctly and excludes unchanged entries.
+- **Manual (Fare Review):** Stage a changed fare draft and verify that the original and staged prices appear side by side.
+- **Manual (Availability Review):** Stage a terminal-wide availability change and verify that it appears in the availability review table.
+- **Manual (Combined Review):** Stage both fare and availability changes and verify that the individual and combined pending-change counts are correct.
+- **Manual (No Changes):** Open the Review & Publish page without pending changes and verify the empty state.
+- **Manual (Read-only):** Verify that opening the review page does not publish configuration data.
+- **Manual (Access Control):** Verify that authenticated users can access the review page and unauthenticated users must log in.
+- **Automated (Spring MVC Test):** Use JUnit and `MockMvc` to verify pending-changes retrieval and controller behavior.
+- **Automated (Backend Service Test):** Verify that `StagingService` maps pending fare drafts correctly and excludes unchanged entries.
 
 #### Actionable Sub-tasks
 
-- [x] Create the Review & Publish page using HTML, CSS, and the application's frontend template system.
+- [x] Create the Review & Publish page.
 - [x] Retrieve locally staged fare drafts through `FareDraftService` and `StagingService`.
 - [x] Display original and staged fare prices side by side.
-- [x] Display only changed fare entries.
+- [x] Identify changed fare entries.
 - [x] Support multi-origin and zonal fare draft review.
 - [x] Implement the tenant-specific pending-changes API.
-- [x] Implement automated controller tests for pending-changes retrieval.
-- [x] Remove mock schedule changes and display an appropriate placeholder.
-- [ ] <span class="it2-modified">Iteration 3: Retrieve and verify the actual published Caracal baseline for comparison.</span>
-- [ ] <span class="it2-modified">Iteration 3: Extend review functionality to availability and schedule changes.</span>
-- [ ] <span class="it2-modified">Iteration 3: Integrate configuration review with validation and publishing safeguards.</span>
+- [x] Implement automated tests for pending-changes retrieval.
+- [x] Retrieve pending availability changes from PostgreSQL.
+- [x] Display availability changes alongside fare changes.
+- [x] Update individual and combined pending-change counters.
+- [x] Integrate the review page with the publication workflow.
+- [x] Manually verify fare and availability review functionality.
+- [ ] Implement comprehensive schedule-change review.
+- [ ] Implement mandatory review-completion tracking.
 
 ---
 
@@ -91,67 +101,74 @@ Publishing: Disabled
 - **GitHub Issue Title:** `[Epic 5] Validate Configuration Discrepancies`
 - **Iteration:** `3`
 - **Story Points:** `3`
-- **Story Description:** As a **NY Waterway Operator**, I want to **validate the sandbox ticket configurations against the provided reference dataset**, so that **I can identify incorrect settings and ensure all known discrepancies are resolved before publication**.
+- **Story Description:** <span class="it3-modified">As a NY Waterway Operator, I want to validate the sandbox ticket configurations against the provided reference dataset, so that I can identify incorrect settings and progressively correct configuration discrepancies.</span>
 - **Actors / Personas:** Authenticated Operator (`OPERATOR`), Caracal Administrator (`CLIENT_SERVICES`).
 
 #### Preconditions & Triggers
 
 - **Precondition:** The user is authenticated with either the `OPERATOR` or `CLIENT_SERVICES` role.
 - **Precondition:** The `NYW_SANDBOX` configuration is accessible through the Caracal backend API.
-- **Precondition:** The reference dataset (`student-kit/data/nyw-sheet-2026-09-25.json`) is available to the Spring Boot application.
+- **Precondition:** <span class="it3-modified"> The provided reference dataset is available at `config/nyw-sheet-2026-09-25.json`, or at a custom location specified through `CARACAL_NYW_SHEET_PATH`.</span>
 - **Trigger:** The user navigates to the Configuration Validation page and clicks the "Run Validation" button.
 
 #### Actions / Postconditions
 
-- **Action:** The Spring Boot application retrieves current sandbox ticket prices and availability through the Java `CaracalApiClient`, using supported endpoints such as `price-simulate` and `availability-simulate`.
-- **Action:** The Java `ValidationService.validateAgainstSheet()` compares the sandbox configuration against the expected values in `nyw-sheet-2026-09-25.json`.
-- **Action:** The service identifies discrepancies in ticket prices, ticket availability, and monthly pass sale windows.
+- **Action:** The Spring Boot application retrieves current sandbox configuration information through the Java `CaracalApiClient`.
+- **Action:** `ValidationService.java` compares the current sandbox configuration against the expected values in `nyw-sheet-2026-09-25.json`.
+- **Action:** The service identifies supported ticket pricing and availability discrepancies.
 - **Action:** The application displays detected discrepancies, their expected and actual values, and the total number of remaining issues.
+- **Action:** <span class="it3-added">The reference dataset is loaded from an external configurable file rather than being bundled into the application resources.</span>
+- **Action:** <span class="it3-added">Missing, malformed, or structurally invalid reference files are handled through explicit validation errors.</span>
 - **Postcondition:** Users can identify incorrect configurations and use the appropriate editing features to correct them before publication.
 - **Postcondition:** Users can rerun validation after configuration changes to obtain updated results.
-- **Postcondition:** When all known discrepancies are resolved, the application displays a message indicating that no differences remain.
+- **Postcondition:** Validation does not modify or publish configuration data.
 
 #### Acceptance Criteria
 
-1. Both `OPERATOR` and `CLIENT_SERVICES` users can access and initiate configuration validation. Unauthenticated users must log in before accessing the page.
-2. The application retrieves the current `NYW_SANDBOX` configuration through the Java `CaracalApiClient`, without making direct browser requests to the Caracal API.
-3. The Java `ValidationService.validateAgainstSheet()` compares the sandbox configuration against the expected values in `student-kit/data/nyw-sheet-2026-09-25.json`.
-4. Validation identifies discrepancies in ticket prices, ticket availability, and monthly pass sale windows.
-5. Each discrepancy displays its category, affected origin terminal or destination route, ticket type, expected value, and actual value, where applicable.
-6. The application displays the total number of remaining discrepancies and a breakdown by discrepancy category.
-7. The initial seeded `NYW_SANDBOX` configuration produces the 50 known discrepancies: 30 incorrect prices, 15 tickets incorrectly available, 4 missing tickets, and 1 incorrect monthly sale window.
-8. Users can rerun validation after configuration changes, and the displayed results reflect the latest sandbox configuration.
-9. When all known discrepancies are resolved, the application displays a message indicating that no differences remain.
-10. If the reference dataset is missing, malformed, or cannot be loaded, or if the Caracal API is unavailable, the application displays an appropriate error message rather than incomplete validation results.
-11. Validation is read-only and does not modify or publish configuration data.
-12. Configuration comparison and validation logic are implemented server-side in Java. JavaScript is used only for frontend interactions and displaying results.
+1. Both `OPERATOR` and `CLIENT_SERVICES` users can access configuration validation, subject to application authorization.
+2. The application retrieves the current `NYW_SANDBOX` configuration through the Java `CaracalApiClient`.
+3. `ValidationService.java` compares sandbox configuration against the provided reference dataset.
+4. Validation identifies supported ticket pricing and availability discrepancies.
+5. Each discrepancy displays its category, affected terminal or destination route, ticket type, expected value, and actual value, where applicable.
+6. The application displays the total number of remaining discrepancies.
+7. Users can rerun validation after configuration changes.
+8. Matching reference and sandbox values do not produce discrepancies.
+9. Missing or malformed reference data produces an appropriate error rather than misleading validation results.
+10. Validation is read-only and does not modify or publish configuration data.
+11. Configuration comparison logic is implemented server-side in Java.
+12. <span class="it3-added">The reference dataset is configurable through `CARACAL_NYW_SHEET_PATH` and is excluded from the Git repository.</span>
+13. <span class="it3-added">Automated tests use synthetic reference fixtures rather than requiring the employer-provided dataset.</span>
 
 #### Test Scenarios
 
-- **Manual (Success):** Log in as an `OPERATOR`, open the Configuration Validation page, and click "Run Validation" against a freshly seeded `NYW_SANDBOX` configuration. Verify that the application reports 50 discrepancies: 30 incorrect prices, 15 tickets incorrectly available, 4 missing tickets, and 1 incorrect monthly sale window.
-- **Manual (Partially Resolved):** Correct one or more known discrepancies using the configuration editing features, then rerun validation. Verify that the updated results reflect the corrected values and that the remaining discrepancy count decreases appropriately.
-- **Manual (No Discrepancies):** Run validation after all known discrepancies have been corrected. Verify that the application displays a message indicating that no differences remain.
-- **Manual (Failure / Edge Case):** Simulate an unavailable Caracal API, missing reference JSON file, or malformed reference data. Verify that the application displays an appropriate error message without crashing or presenting incomplete results as valid.
-- **Manual (Access Control):** Verify that both `OPERATOR` and `CLIENT_SERVICES` users can initiate validation. Attempt to access the page without authentication and verify that login is required.
-- **Automated (JUnit Service Test):** Use JUnit to test `ValidationService.validateAgainstSheet()` with a known reference dataset and mocked Caracal responses. Verify that an incorrect ticket price and an incorrectly available ticket are reported with the correct category, expected value, and actual value. Verify that matching values produce no discrepancies.
-- **Automated (Spring MVC Slice Test):** Use `@WebMvcTest` and `MockMvc` to verify that authenticated `OPERATOR` and `CLIENT_SERVICES` users can access the validation page and initiate validation successfully. Verify that unauthenticated requests are rejected or redirected according to the Spring Security configuration.
+- **Manual (Success):** Open the Configuration Validation page with a valid reference dataset and verify that discrepancies are displayed.
+- **Manual (Partially Resolved):** Correct supported fare or availability discrepancies, publish the changes, and rerun validation to verify that the updated sandbox configuration is reflected.
+- **Manual (External Configuration):** Place the reference dataset in the configured directory and verify that validation operates successfully.
+- **Manual (Failure / Edge Case):** Remove or replace the reference file with invalid data and verify that validation reports an appropriate error.
+- **Manual (Access Control):** Verify that authorized users can access validation and unauthenticated users cannot.
+- **Automated (JUnit Service Test):** Test `ValidationService` using synthetic JSON fixtures and mocked Caracal responses.
+- **Automated (Missing File):** Verify that an unavailable reference file produces an appropriate exception.
+- **Automated (Malformed File):** Verify that invalid JSON produces an appropriate exception.
+- **Automated (Invalid Structure):** Verify that a reference dataset without the required machine data is rejected.
+- **External Integration Verification:** Run the employer-provided `check-against-sheet.mjs` script to independently verify changes to the live sandbox configuration.
 
 #### Actionable Sub-tasks
 
-- [ ] Create the Configuration Validation page using HTML, CSS, and the application's frontend template system.
-- [ ] Implement Spring Boot controller endpoints to display the validation page and initiate validation.
-- [ ] Extend `CaracalApiClient` to retrieve sandbox ticket prices and availability using `price-simulate` and `availability-simulate`.
-- [ ] Load and parse `student-kit/data/nyw-sheet-2026-09-25.json` in the Spring Boot application.
-- [ ] Implement `ValidationService.validateAgainstSheet()` in Java to compare the sandbox configuration against the reference dataset.
-- [ ] Use `student-kit/tools/check-against-sheet.mjs` as a reference for the expected comparison behavior, including weekday/weekend ticket handling and monthly sale windows.
-- [ ] Implement detection of pricing, availability, missing-ticket, and monthly sale-window discrepancies.
-- [ ] Display detected discrepancies with their category, affected terminal or route, ticket type, expected value, and actual value.
-- [ ] Display the total number of remaining discrepancies and counts for each category.
-- [ ] Add a "Run Validation" button that allows users to rerun validation after configuration changes.
-- [ ] Enforce access for authenticated `OPERATOR` and `CLIENT_SERVICES` users through Spring Security.
-- [ ] Handle API failures, missing or malformed reference data, and configurations with no discrepancies.
-- [ ] Implement automated JUnit tests for `ValidationService` and MockMvc tests for controller behavior and access control.
-- [ ] Verify the initial 50 discrepancies and confirm that validation reports zero differences after all known issues are corrected.
+- [x] Create the Configuration Validation page.
+- [x] Implement backend validation functionality.
+- [x] Retrieve sandbox configuration through `CaracalApiClient`.
+- [x] Load and parse the employer-provided reference dataset.
+- [x] Implement server-side reference comparison in `ValidationService`.
+- [x] Display supported configuration discrepancies.
+- [x] Display the remaining discrepancy count.
+- [x] Support rerunning validation.
+- [x] Externalize the reference JSON configuration.
+- [x] Exclude the local configuration directory from Git.
+- [x] Handle missing, malformed, and structurally invalid reference files.
+- [x] Implement automated JUnit validation tests using synthetic fixtures.
+- [x] Manually verify validation with the configured reference dataset.
+- [x] Independently verify live configuration corrections using the employer-provided checker.
+- [ ] Resolve every remaining sandbox discrepancy.
 
 ---
 
@@ -160,68 +177,113 @@ Publishing: Disabled
 - **GitHub Issue Title:** `[Epic 5] Publish Verified Configurations`
 - **Iteration:** `3`
 - **Story Points:** `2`
-- **Story Description:** As a **Caracal Administrator**, I want to **publish reviewed and validated NY Waterway ticket configurations**, so that **updated ticket prices and availability settings can be safely released for use by ticket vending machines**.
-- **Actors / Personas:** Caracal Administrator (`CLIENT_SERVICES`), Authenticated Operator (`OPERATOR`) with view-only access.
+- **Story Description:** <span class="it3-modified">As a Caracal Administrator, I want to publish reviewed fare and availability configuration drafts, so that supported corrections can be applied to the NY Waterway sandbox and released through the Caracal publication workflow.</span>
+- **Actors / Personas:** Caracal Administrator (`CLIENT_SERVICES`), Authenticated Operator (`OPERATOR`) with view-only publication access.
 
 #### Preconditions & Triggers
 
-- **Precondition:** The user is authenticated with the `CLIENT_SERVICES` role to publish configurations.
-- **Precondition:** The current `NYW_SANDBOX` configuration is accessible through the Caracal backend API.
-- **Precondition:** The proposed configuration changes have been reviewed through the Configuration Review page from Story 5.1.
-- **Precondition:** Configuration validation from Story 5.2 has completed successfully with zero remaining discrepancies, and the validated configuration has not changed since validation.
-- **Trigger:** An authorized administrator clicks the "Publish Configuration" button and confirms the publication.
+- **Precondition:** The user is authenticated with the `CLIENT_SERVICES` role.
+- **Precondition:** The selected tenant is `NYW_SANDBOX` and uses the origin-destination fare model.
+- **Precondition:** The Caracal backend API is accessible.
+- **Precondition:** At least one supported pending fare or availability draft exists in PostgreSQL.
+- **Precondition:** Pending changes satisfy the applicable publication-service checks.
+- **Trigger:** An authorized administrator clicks the Publish Configuration button and confirms the publication.
 
 #### Actions / Postconditions
 
-- **Action:** The Spring Boot application verifies that the current configuration has been reviewed and successfully validated before allowing publication.
-- **Action:** The application presents a confirmation prompt describing the configuration being published.
-- **Action:** After confirmation, the Spring Boot backend sends a POST request to `/functions/catalog-publish` through the Java `CaracalApiClient`, with `tenantCode` set to `NYW_SANDBOX` and the required `X-Actor` header.
-- **Action:** The application retrieves publication records using `/functions/publication-list` to verify the new publication.
-- **Postcondition:** If publication succeeds and the new record is verified, the application displays a success message with the available publication details.
-- **Postcondition:** If publication fails or its result cannot be verified, the application displays an appropriate error or unverified-status message without falsely reporting a successful release.
-- **Postcondition:** The published configuration is recorded in the backend publication history.
+- **Action:** The application presents a confirmation prompt before initiating publication.
+- **Action:** <span class="it3-added">`PublishingService` coordinates the fare and availability publication workflow and prevents overlapping publication requests within the application instance.</span>
+- **Action:** <span class="it3-added">`FarePublicationService` retrieves pending fare drafts through `FareDraftService` and verifies their current baseline values using `FareService`.</span>
+- **Action:** <span class="it3-added">Supported fare changes are applied through `POST /functions/od-matrix-set` using the appropriate price rule set, origin, destination, and target price.</span>
+- **Action:** <span class="it3-added">`AvailabilityPublicationService` retrieves pending availability rules from PostgreSQL and resolves their corresponding Caracal rate assignments using `POST /functions/rate-table-get`.</span>
+- **Action:** <span class="it3-added">Supported terminal-wide availability changes are applied through `POST /functions/rate-assignment-update`.</span>
+- **Action:** <span class="it3-added">The publication services verify the applied fare and availability values against the Caracal backend.</span>
+- **Action:** The backend sends `POST /functions/catalog-publish` through `CaracalApiClient`, with `tenantCode` set to `NYW_SANDBOX` and the appropriate `X-Actor` header.
+- **Action:** The application retrieves publication records through `GET /functions/publication-list` and verifies the newly returned publication identifier.
+- **Action:** <span class="it3-added">After successful publication verification, fare drafts are marked as committed and availability rules are marked as no longer pending publication.</span>
+- **Postcondition:** Successful publication is reported only after the expected publication record has been verified.
+- **Postcondition:** Publication failures and uncertain publication outcomes are reported without falsely indicating success.
+- **Postcondition:** Published changes are reflected in the Caracal sandbox configuration and publication history.
 
 #### Acceptance Criteria
 
-1. Only authenticated users with the `CLIENT_SERVICES` role can initiate publication. `OPERATOR` users can view the publication interface but cannot publish.
-2. The Publish Configuration button is disabled for `OPERATOR` users. Direct publication requests from an `OPERATOR` must return HTTP 403.
-3. Publication is blocked unless the proposed configuration has been reviewed and validation has completed successfully with zero remaining discrepancies.
-4. The application ensures that validation still applies to the current sandbox configuration before publishing, preventing publication of changes introduced after validation.
-5. The application requires explicit confirmation before submitting a publication request. Cancelling the confirmation does not trigger publication.
-6. Upon confirmation, the Spring Boot backend sends a POST request to `/functions/catalog-publish` through `CaracalApiClient` with the request body `{"tenantCode":"NYW_SANDBOX"}` and an appropriate `X-Actor` header.
-7. The application checks `/functions/publication-list?tenant=NYW_SANDBOX` to verify that a new publication record exists.
-8. A publication is reported as successful only when the backend confirms the operation and the expected publication record is verified.
-9. If the publication request fails, the application displays an appropriate error message without reporting success.
-10. The application prevents duplicate publication requests while a publication is in progress.
-11. Publishing authorization, review requirements, and validation checks are enforced server-side through Spring Boot. JavaScript handles the confirmation prompt and frontend button state.
-12. Publication requests are associated with the initiating actor through the `X-Actor` header, supporting backend traceability.
+1. Only authenticated users with the `CLIENT_SERVICES` role can initiate publication.
+2. `OPERATOR` users can review configuration changes but cannot initiate publication.
+3. Publication is restricted to the supported `NYW_SANDBOX` origin-destination configuration.
+4. The application requires explicit confirmation before submitting a publication request.
+5. The backend retrieves pending fare and availability drafts from PostgreSQL.
+6. Supported fare drafts are checked against current Caracal baseline values before being applied.
+7. Supported fare changes are applied through `POST /functions/od-matrix-set`.
+8. Supported terminal-wide availability changes are applied through `POST /functions/rate-assignment-update`.
+9. Unsupported availability changes, including route-specific changes, temporal conditions, and permanent phase-outs, are rejected by the publication service.
+10. Applied fare and availability changes are verified against the backend.
+11. The application sends `POST /functions/catalog-publish` with the correct tenant code and actor header.
+12. The application verifies the expected publication identifier using `GET /functions/publication-list?tenant=NYW_SANDBOX`.
+13. Publication is reported as successful only after backend publication verification.
+14. Successfully published fare drafts are marked as committed.
+15. Successfully published availability rules are marked as no longer pending publication.
+16. Publication failures produce appropriate error messages.
+17. The application prevents overlapping publication requests within the running application instance.
+18. Publication requests are associated with the initiating actor through the `X-Actor` header.
+19. Supported corrections can be independently verified using the employer-provided spreadsheet-checking script.
 
 #### Test Scenarios
 
-- **Manual (Success):** Log in as a `CLIENT_SERVICES` administrator, review the proposed configuration, and complete validation with zero remaining discrepancies. Click "Publish Configuration", confirm the action, and verify that publication succeeds and a new record appears in the publication history.
-- **Manual (Validation Failure):** Attempt to publish while unresolved configuration discrepancies remain. Verify that the application blocks publication and displays a message requiring successful validation.
-- **Manual (Configuration Changed):** Complete validation successfully, then modify the sandbox configuration before publishing. Verify that publication is blocked until the current configuration is validated again.
-- **Manual (Cancellation):** Click "Publish Configuration" but cancel the confirmation prompt. Verify that no publication request is submitted.
-- **Manual (Failure / Edge Case):** Simulate an unavailable Caracal API, a failed publication request, or an inability to verify the publication record. Verify that the application displays an appropriate error or unverified-status message without falsely reporting success.
-- **Manual (Duplicate Request):** Click the Publish Configuration button multiple times while publication is processing. Verify that only one request is submitted.
-- **Manual (Access Control):** Log in as an `OPERATOR` and verify that the Publish Configuration button is disabled. Attempt to submit a direct publication request and verify HTTP 403. Verify that unauthenticated users cannot publish.
-- **Automated (WireMock Integration Test):** Use JUnit and WireMock to mock the Caracal backend. Verify that an authorized publication request sends `POST /functions/catalog-publish` with `{"tenantCode":"NYW_SANDBOX"}` and the required `X-Actor` header. Mock a successful publication response and a matching record from `GET /functions/publication-list?tenant=NYW_SANDBOX`, then verify that the application's publication endpoint returns HTTP 200.
-- **Automated (Spring Security / MockMvc Test):** Use `MockMvc` to verify that `CLIENT_SERVICES` can initiate publication after review and validation, while `OPERATOR` receives HTTP 403. Verify that failed validation prevents the publishing service from being called.
+- **Manual (Fare Publication):** Stage a supported fare price correction, review the draft, confirm publication, and verify the updated fare through the Caracal backend.
+- **Manual (Availability Publication):** Stage a terminal-wide product availability correction, publish the draft, and verify that the corresponding rate assignment has been updated.
+- **Manual (Combined Publication):** Stage both fare and availability changes, publish them through the same workflow, and verify both configuration updates.
+- **Manual (Draft Finalization):** Verify that successfully published fare drafts are marked as committed and availability rules have `pendingPublish` set to `false`.
+- **Manual (External Verification):** Run `check-against-sheet.mjs` before and after publication to verify that supported configuration discrepancies have been corrected.
+- **Manual (Cancellation):** Cancel the publication confirmation and verify that no publication request is submitted.
+- **Manual (Access Control):** Verify that an `OPERATOR` cannot initiate publication.
+- **Manual (Failure / Edge Case):** Verify that unsupported drafts or backend failures do not produce a false publication-success message.
+- **Automated (Fare Publication Service):** Use `FarePublicationServiceTest` to verify baseline checking, supported fare updates, backend verification, invalid drafts, and failure handling.
+- **Automated (Availability Publication Service):** Use `AvailabilityPublicationServiceTest` to verify rate assignment resolution, availability updates, unsupported changes, backend verification, and draft finalization.
+- **Automated (Publishing Service):** Use `PublishingServiceTest` to verify workflow coordination, publication verification, failure handling, duplicate-request prevention, and successful draft finalization.
+- **Automated (Integration Test):** Use `PublicationIntegrationTest` to verify publication endpoint behavior and integration with the publication services.
 
 #### Actionable Sub-tasks
 
-- [ ] Create a publication interface with a Publish Configuration button using HTML, CSS, and the application's frontend template system.
-- [ ] Implement a Spring Boot controller endpoint for initiating publication.
-- [ ] Integrate review and validation results from Stories 5.1 and 5.2 into the publication workflow.
-- [ ] Implement server-side checks to ensure that the current configuration has been reviewed and validated with zero remaining discrepancies.
-- [ ] Ensure publication is blocked if the sandbox configuration changes after successful validation, requiring validation of the updated configuration.
-- [ ] Add a JavaScript confirmation prompt before submitting a publication request.
-- [ ] Extend `CaracalApiClient` to send `POST /functions/catalog-publish` with the correct tenant code and `X-Actor` header.
-- [ ] Retrieve publication records using `GET /functions/publication-list?tenant=NYW_SANDBOX` to verify the publication result.
-- [ ] Display publication success, failure, and unverified-status messages appropriately.
-- [ ] Disable the Publish Configuration button while a request is processing and prevent duplicate submissions server-side.
-- [ ] Enforce `CLIENT_SERVICES` publishing authorization through Spring Security and return HTTP 403 for unauthorized `OPERATOR` requests.
-- [ ] Implement automated JUnit, WireMock, and MockMvc tests for publication requests, validation requirements, and access control.
+- [x] Create the publication interface.
+- [x] Implement Spring Boot publication controller endpoints.
+- [x] Integrate the review interface with the publication workflow.
+- [x] Retrieve pending fare drafts from PostgreSQL.
+- [x] Retrieve pending availability rules from PostgreSQL.
+- [x] Implement fare baseline verification.
+- [x] Implement fare updates through `od-matrix-set`.
+- [x] Implement rate assignment retrieval through `rate-table-get`.
+- [x] Implement terminal-wide availability updates through `rate-assignment-update`.
+- [x] Verify applied fare and availability changes against Caracal.
+- [x] Reject unsupported availability changes.
+- [x] Add a publication confirmation prompt.
+- [x] Implement catalog publication through `catalog-publish`.
+- [x] Verify publication identifiers through `publication-list`.
+- [x] Finalize successfully published fare drafts.
+- [x] Finalize successfully published availability rules.
+- [x] Implement publication success and failure feedback.
+- [x] Implement application-level protection against overlapping publication requests.
+- [x] Implement automated publication service and integration tests.
+- [x] Manually verify live fare publication.
+- [x] Manually verify live availability publication.
+- [x] Manually verify combined fare and availability publication.
+- [x] Independently verify configuration corrections using the employer-provided checker.
+- [x] Demonstrate the publication workflow to the employer.
+- [ ] Verify all authorization and cancellation scenarios on the final integrated branch.
+- [ ] Implement mandatory review-completion tracking.
+- [ ] Implement route-specific availability, temporal conditions, and permanent phase-out publication.
+- [ ] Implement transactional recovery or reconciliation for partially applied remote changes.
+
+#### Scope Adjustments and Known Limitations
+
+The original story proposed requiring zero remaining configuration discrepancies before allowing publication. The implemented Iteration 3 workflow instead supports incremental publication of supported configuration corrections, consistent with the team's agreed implementation scope.
+
+Mandatory review-completion tracking, zero-discrepancy gating, and validation freshness tracking have not been implemented.
+
+Route-specific availability changes, temporal availability conditions, permanent product phase-outs, schedule changes, and zonal fare publication are outside the supported publication scope.
+
+Remote Caracal configuration updates are performed through separate API requests and are not atomic. If a later request fails, earlier remote changes may already have been applied. Additional recovery and reconciliation mechanisms would be required for stronger production-level guarantees.
+
+Concurrent publication protection is implemented within the running application instance and does not provide distributed locking across multiple application instances.
 
 ---
 
@@ -230,59 +292,71 @@ Publishing: Disabled
 - **GitHub Issue Title:** `[Epic 5] View Configuration Change and Publication History`
 - **Iteration:** `3`
 - **Story Points:** `2`
-- **Story Description:** As a **NY Waterway Operator**, I want to **view the history of ticket configuration changes and publications**, so that **I can track who made changes, when they were made, and maintain accountability for configuration updates**.
+- **Story Description:** As a NY Waterway Operator, I want to view the history of ticket configuration changes and publications, so that I can track who made changes, when they were made, and maintain accountability for configuration updates.
 - **Actors / Personas:** Authenticated Operator (`OPERATOR`), Caracal Administrator (`CLIENT_SERVICES`).
 
 #### Preconditions & Triggers
 
-- **Precondition:** The user is authenticated with either the `OPERATOR` or `CLIENT_SERVICES` role.
+- **Precondition:** The user is authenticated with an appropriate application role.
 - **Precondition:** The `NYW_SANDBOX` environment is accessible through the Caracal backend API.
-- **Trigger:** The user navigates to the Configuration History page (`GET /history`).
+- **Trigger:** The user navigates to the Configuration History page.
 
 #### Actions / Postconditions
 
-- **Action:** The Spring Boot application retrieves configuration change records using `/functions/audit-log-get` through the Java `CaracalApiClient`.
-- **Action:** The application retrieves publication records using `/functions/publication-list` through `CaracalApiClient`.
-- **Action:** The application displays configuration activity, including the operation performed, responsible actor, timestamp, and additional details where available.
-- **Action:** The application displays publication history using the information returned by the backend.
-- **Postcondition:** Users can review previous configuration changes and publication records without modifying existing configuration data.
-- **Postcondition:** If no history records are available, the application displays an appropriate empty-state message.
+- **Action:** The Spring Boot application retrieves configuration change records through `/functions/audit-log-get` using `CaracalApiClient`.
+- **Action:** The application retrieves publication records through `/functions/publication-list` using `CaracalApiClient`.
+- **Action:** The history interface presents configuration activity and publication information returned by the backend.
+- **Action:** Available operation, actor, timestamp, publication identifier, and configuration details are displayed where supported by the backend.
+- **Action:** <span class="it3-added">Publication history retrieval is also used by Story 5.3 to verify successful catalog publications.</span>
+- **Postcondition:** Users can inspect configuration changes and publication records without modifying configuration data.
+- **Postcondition:** History retrieval does not initiate publication.
 
 #### Acceptance Criteria
 
-1. Both `OPERATOR` and `CLIENT_SERVICES` users can access the Configuration History page. Unauthenticated users must log in before accessing it.
-2. The application retrieves configuration change records for `NYW_SANDBOX` through `/functions/audit-log-get` using the Java `CaracalApiClient`.
-3. Each audit record displays the operation performed, responsible actor, and timestamp, where those fields are provided by the backend.
-4. The application displays additional configuration change details when available in the audit record.
-5. The application retrieves and displays publication records through `/functions/publication-list?tenant=NYW_SANDBOX`.
-6. Publication records display available information such as publication identifier, timestamp, and associated actor when provided by the backend.
-7. Configuration changes and publications are clearly distinguishable in the history interface.
-8. If no audit or publication records exist, the application displays a message indicating that no history is available.
-9. If the Caracal API is unavailable or a history request fails, the application displays an appropriate error message rather than misleading or incomplete results.
-10. Configuration history retrieval is performed server-side through Java services. JavaScript is responsible only for frontend display and interactions.
-11. Viewing configuration history is read-only and does not modify or publish configuration data.
+1. Authorized users can access the Configuration History page.
+2. The application retrieves configuration change records through `/functions/audit-log-get`.
+3. Audit records display available operation, actor, and timestamp information.
+4. Additional configuration change details are displayed where available.
+5. Publication records are retrieved through `/functions/publication-list`.
+6. Publication records display available identifiers, timestamps, and actor information.
+7. Configuration activity and publication records are distinguishable.
+8. Empty history responses are handled appropriately.
+9. Backend retrieval failures are handled without presenting misleading history results.
+10. History retrieval is performed server-side through Java.
+11. Viewing configuration history does not modify or publish configuration data.
 
 #### Test Scenarios
 
-- **Manual (Success):** Log in as an `OPERATOR` or `CLIENT_SERVICES` user after a ticket price has been modified in `NYW_SANDBOX`. Open the Configuration History page and verify that the corresponding audit record displays the operation, responsible actor, timestamp, and available change details.
-- **Manual (Publication History):** Publish a verified configuration through `catalog-publish`. Open the Configuration History page and verify that the new publication appears in the publication history with the available publication details.
-- **Manual (No History):** Open the Configuration History page when the backend returns empty audit and publication record collections. Verify that the application displays a message indicating that no history is available.
-- **Manual (Failure / Edge Case):** Simulate an unavailable Caracal API or a failed history retrieval request. Verify that the application displays an appropriate error message without crashing or presenting incomplete results as complete history.
-- **Manual (Access Control):** Verify that both `OPERATOR` and `CLIENT_SERVICES` users can access the Configuration History page. Attempt to access the page without authentication and verify that login is required.
-- **Automated (Spring MVC Slice Test):** Use JUnit, `@WebMvcTest`, and `MockMvc` to verify that authenticated `OPERATOR` and `CLIENT_SERVICES` requests to `GET /history` return HTTP 200 and include the expected audit and publication history model attributes. Mock the Java history service to return sample records originating from `audit-log-get` and `publication-list`. Verify that unauthenticated requests are redirected or rejected according to the Spring Security configuration.
-- **Automated (JUnit Service Test):** Test the Java history service using mocked `CaracalApiClient` responses. Verify that audit and publication records are mapped correctly, empty responses produce an empty history state, and backend failures are handled appropriately.
+- **Manual (Configuration History):** Modify a supported sandbox configuration, open the history page, and verify that the corresponding configuration activity is displayed.
+- **Manual (Publication History):** Publish a supported configuration change and verify that the new publication appears in the publication history.
+- **Manual (No History):** Verify that empty history responses produce an appropriate empty state.
+- **Manual (Failure / Edge Case):** Simulate a backend retrieval failure and verify appropriate error handling.
+- **Manual (Access Control):** Verify that authorized users can access the history page and unauthenticated users cannot.
+- **Automated (Controller Test):** Use JUnit and `MockMvc` to verify history page retrieval, model attributes, and authorization.
+- **Automated (Service Test):** Mock Caracal audit and publication responses to verify record retrieval, empty responses, and failure handling.
+- **Automated (Publication Verification):** Verify that `PublishingService` checks for the expected publication identifier before reporting successful publication.
 
 #### Actionable Sub-tasks
 
-- [ ] Create the Configuration History page using HTML, CSS, and the application's frontend template system.
-- [ ] Implement a Spring Boot controller endpoint for `GET /history`.
-- [ ] Extend `CaracalApiClient` to retrieve configuration change records through `/functions/audit-log-get`.
-- [ ] Extend `CaracalApiClient` to retrieve publication records through `/functions/publication-list?tenant=NYW_SANDBOX`.
-- [ ] Implement a Java history service to retrieve and organize audit and publication records for display.
-- [ ] Display audit records with operation, responsible actor, timestamp, and available configuration change details.
-- [ ] Display publication records with available publication identifiers, timestamps, and actor information.
-- [ ] Clearly distinguish configuration changes from publication events in the history interface.
-- [ ] Handle empty audit and publication records with an appropriate message.
-- [ ] Handle Caracal API failures and missing optional record fields without crashing or displaying misleading results.
-- [ ] Enforce access for authenticated `OPERATOR` and `CLIENT_SERVICES` users through Spring Security.
-- [ ] Implement automated JUnit and MockMvc tests for history retrieval, empty states, backend failures, and access control.
+- [x] Create the Configuration History page.
+- [x] Implement backend history retrieval functionality.
+- [x] Extend `CaracalApiClient` to retrieve audit records.
+- [x] Extend `CaracalApiClient` to retrieve publication records.
+- [x] Integrate publication history verification with Story 5.3.
+- [x] Implement automated publication history verification tests.
+- [x] Verify publication records through the live Caracal publication workflow.
+- [ ] Confirm all history-specific automated test coverage.
+- [ ] Complete final manual verification of audit record display, empty states, and backend failure handling.
+- [ ] Verify history-specific access control on the final integrated branch.
+
+---
+
+### Epic 5: Iteration 3 Progress and Velocity
+
+| Story | Story Points | Planned Iteration | Implementation Status |
+|---|---:|---|---|
+| 5.1 - View Pending Configuration Changes | 3 | 2, extended in 3 | Core review functionality completed; extended to availability drafts |
+| 5.2 - Validate Configuration Discrepancies | 3 | 3 | Core validation functionality implemented |
+| 5.3 - Publish Verified Configurations | 2 | 3 | Agreed publication scope implemented and demonstrated |
+| 5.4 - View Configuration Change and Publication History | 2 | 3 | Core history functionality implemented; final verification pending |
+| **Total Epic 5 Story Points** | **10** | | |
