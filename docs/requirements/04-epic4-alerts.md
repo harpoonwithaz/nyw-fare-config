@@ -35,6 +35,17 @@ We demoed the full alert flow (create, validate, make active, safe edit, archive
 - **Database visibility.** The client asked what happens in the database when alerts are created, made active, and archived. The table under "How Alerts Are Stored" answers this.
 :::
 
+::: {.it3-added}
+### Changes Since Iteration 2
+
+- **Story 4.4 done.** The single "Weekends / Outside service hours / Before the start date" trigger is replaced by a **When it shows** section: day-of-week boxes with Weekends and Weekdays shortcuts, a service-hours range, a "Show on holidays" box, a start date, and an end date. The alert shows when any rule matches and names when the ticket is valid ("Valid Monday", "Next service 6:00 AM", "Valid from December 1").
+- **Story 4.5 finished.** Suggested continue labels follow the rules (a start date on its own suggests "Buy now", anything else "Buy for [Day]"), and blank labels fall back to the default for each language.
+- **New stories from the Nov 16 feedback, all done:** 4.7 holiday list, 4.8 "When will this show?" preview, 4.9 archived tab and copy as draft, 4.10 change review and history, 4.11 end date and "Showing now" page.
+- **Story 4.12 (live routes, tickets and languages) done.** The form loads sites and tickets live from Caracal (`site-list`, `product-list`), and shows one message box per language in the tenant's `supportedLocales` (`tenant-get`), so Metra gets English, Spanish, Polish and Chinese.
+- **Old alerts keep working.** Alerts saved with the old "Weekends" trigger open with Saturday and Sunday ticked. Old "Outside service hours" alerts with no hours still show their plain warning.
+- **Client feedback, Nov 23:** select all routes (per origin and overall) was added to the route picker, and long route lists in the table now fold after three.
+:::
+
 ---
 
 ### Story 4.1: View Warning Messages
@@ -64,10 +75,10 @@ We demoed the full alert flow (create, validate, make active, safe edit, archive
 1. Only logged-in users can open the page.
 2. <span class="it2-modified">With no tenant selected, the page shows "No Tenant Selected: Choose an active tenant above to begin configuration." and no table.</span>
 3. Only warnings for the active tenant (`tenantCode`) are listed.
-4. Each row shows the message, every route it covers (for example, `PIER11 → HOB14ST`), the ticket (**All tickets** if blank), the trigger (Weekends, Outside service hours, or Before the start date with the date), and the status.
+4. Each row shows the message, every route it covers (for example, `PIER11 → HOB14ST`), the ticket (**All tickets** if blank), the trigger (Weekends, Outside service hours, or Before the start date with the date), and the status. <span class="it3-modified">(Iteration 3: the trigger column became **When it shows**, a one-line summary such as "Closed Sat, Sun · Outside 6:00 AM–9:30 PM · Holidays".)</span>
 5. Warnings with no Spanish message show a **Missing** badge.
 6. <span class="it2-added">Status shows as a coloured badge (Draft, Active, Archived). A draft that replaces a live alert shows "Replaces #N".</span>
-7. <span class="it2-added">The list can be filtered by message text, status, and route. Filters use the URL, so a filtered view can be bookmarked.</span>
+7. <span class="it2-added">The list can be filtered by message text, status, and route. Filters use the URL, so a filtered view can be bookmarked.</span> <span class="it3-modified">(Iteration 3: status is picked with All / Drafts / Active / Archived tabs, and the route filter lists each station once, matching either end of a route.)</span>
 8. If there are no warnings, the page says "No alerts yet".
 
 #### Test Scenarios
@@ -166,7 +177,7 @@ We demoed the full alert flow (create, validate, make active, safe edit, archive
 
 - **Story Points:** <span class="it2-modified">`5` (was 3, scope grew after client feedback)</span>
 
-- **Status:** <span class="it2-modified">Not started. Rewritten after the Nov 16 client meeting. The `RouteSchedule` table for inactive days exists. We still need the confirmed service hours from the client, since the sheet lists 12-hour times without AM/PM.</span>
+- **Status:** <span class="it3-added">Done (Iteration 3). The client has not yet confirmed the AM/PM service hours from the sheet, so operators type the hours per alert instead of us hard-coding them.</span>
 
 - **Story Description:** <span class="it2-modified">As an operator, I want to choose exactly when a warning shows (days of the week, service hours, and holidays), so that riders who buy a ticket they can't use right now are always told when it will work, without the sale being blocked.</span>
 
@@ -182,20 +193,21 @@ We demoed the full alert flow (create, validate, make active, safe edit, archive
 
 #### Acceptance Criteria
 
-1. <span class="it2-modified">**Days:** The operator ticks the days a route does not run. A route that runs Monday, Wednesday, and Friday shows the warning on Tuesday, Thursday, Saturday, and Sunday.</span>
-2. **Service hours:** Outside the route's service hours, the warning names the next departure time.
-3. <span class="it2-added">**Holidays:** The warning shows on holidays from the tenant's holiday list (one-time and recurring dates).</span>
-4. **Before the start date:** Before the start date, the warning names that date.
+1. <span class="it2-modified">**Days:** The operator ticks the days a route does not run. A route that runs Monday, Wednesday, and Friday shows the warning on Tuesday, Thursday, Saturday, and Sunday.</span> <span class="it3-added">Weekends, Weekdays and Clear shortcuts set the boxes. A new alert starts with Saturday and Sunday ticked.</span>
+2. **Service hours:** Outside the route's service hours, the warning names the next departure time. <span class="it3-added">Before the first departure it says "Next service 6:00 AM"; after the last one it names the next running day too ("Next service Monday 6:00 AM").</span>
+3. <span class="it2-added">**Holidays:** The warning shows on holidays from the tenant's holiday list (one-time and recurring dates).</span> <span class="it3-added">(Story 4.7)</span>
+4. **Before the start date:** Before the start date, the warning names that date ("Valid from December 1").
 5. <span class="it2-added">The warning never blocks the purchase. The rider can always continue and buy the ticket for later.</span>
 6. When the ticket is usable right now, no warning shows.
 7. All checks use the terminal's time zone (`America/New_York`), not the server's.
 8. If a route has no service hours saved yet, the plain warning still shows, just without a time.
+9. <span class="it3-added">The schedule is checked when saving: at least one rule is required ("Choose at least one rule for when this alert shows."), a route can't be closed every day, both service hours or neither must be filled, hours must end after they start, and the end date can't be before the start date.</span>
 
 #### Test Scenarios
 
-- **Manual (Success):** Set a route to run Monday, Wednesday, and Friday. Check on a Tuesday that the warning says "Not scheduled today. Your ticket is valid Wednesday." Check the December promo ticket on Oct 30 and check that it says "Valid from December 1".
+- **Manual (Success):** Set a route to run Monday, Wednesday, and Friday. Check on a Tuesday that the warning says "Not scheduled today. Your ticket is valid Wednesday." Check the December promo ticket on Oct 30 and check that it says "Valid from December 1". <span class="it3-added">Use the **Test a date and time** box on the form (Story 4.8) to check these without waiting for the day.</span>
 - **Manual (Failure / Edge Case):** Check a route with no service hours saved and check that the plain warning shows without a time. Check Sunday at 11:59 PM New York time and check that the warning still shows, even though it's already Monday on the server's UTC clock. <span class="it2-added">Save a schedule with no days, hours, holidays, or start date and check that "Choose at least one rule for when this alert shows." appears.</span>
-- **Automated:** JUnit service test for `nextValidTime()` with Friday night, Saturday, Sunday 11:59 PM, Monday morning, Wednesday 1 PM, <span class="it2-added">a Tuesday on a Mon/Wed/Fri route, Dec 25 as a recurring holiday,</span> a date before a promo start, and a route with no hours saved.
+- **Automated:** <span class="it3-modified">`AlertScheduleTest` (JUnit, no Spring): `fridayNightNamesNextServiceDayAndTime`, `saturdayAndSundayNameMonday` (includes Sunday 11:59 PM), `mondayMorningBeforeServiceNamesFirstDeparture`, `wednesdayAfternoonInServiceShowsNoAlert`, `tuesdayOnMonWedFriRouteNamesWednesday`, `recurringChristmasHolidayShows`, `beforePromoStartNamesStartDate`, `oldOutsideHoursAlertWithNoHoursShowsPlainWarning`, `oldWeekendsAlertBecomesClosedSaturdayAndSunday`, `emptyScheduleIsRejected`, `badSchedulesAreRejected`. `AlertScheduleControllerTests`: `scheduleFieldsAreSaved`, `scheduleWithNoRulesIsRejected`, `formShowsDayBoxesAndPreview`.</span>
 
 ---
 
@@ -207,7 +219,7 @@ We demoed the full alert flow (create, validate, make active, safe edit, archive
 
 - **Story Points:** `2`
 
-- **Status:** <span class="it2-added">Partly done. The four label fields are on the form and saved with a 20 character limit. Suggested labels and blank-label defaults are moved to Iteration 3.</span>
+- **Status:** <span class="it3-added">Done (Iteration 3). Labels are per tenant language, with suggestions and defaults.</span>
 
 - **Story Description:** As an operator, I want to replace the generic "Confirm" and "Dismiss" buttons with clearer labels, so that riders know what each button does.
 
@@ -225,18 +237,243 @@ We demoed the full alert flow (create, validate, make active, safe edit, archive
 
 1. Each warning has a continue label and a cancel label, in English and Spanish. <span class="it2-added">(Done)</span>
 2. Labels are 20 characters or fewer so they fit on the TVM button. <span class="it2-added">(Done)</span>
-3. The form suggests a continue label based on the warning type: "Buy for [Day]" for day and service-hour warnings, and "Buy now" for promo warnings. <span class="it2-modified">(Iteration 3)</span>
-4. Blank labels fall back to "Continue" / "Continuar" and "Cancel" / "Cancelar". <span class="it2-modified">(Iteration 3)</span>
+3. The form suggests a continue label based on the warning type: "Buy for [Day]" for day and service-hour warnings, and "Buy now" for promo warnings. <span class="it3-added">(Done. Clicking the suggestion fills every language that has one and selects the [Day] part to type over. Saving with a bracket still in a label shows "Replace the placeholder in brackets, like [Day], in the button label before saving.")</span>
+4. Blank labels fall back to "Continue" / "Continuar" and "Cancel" / "Cancelar". <span class="it3-added">(Done, also French and Chinese; other languages fall back to English. The default shows in grey in each empty box.)</span>
 
 #### Test Scenarios
 
 - **Manual (Success):** Create an alert with "Buy for Monday" and "Comprar para el lunes" as the continue labels. Edit it and check that the labels are still filled in.
 - **Manual (Failure / Edge Case):** Enter a label longer than 20 characters and check that the box stops at 20. Sending a longer label directly shows "Label must be 20 characters or fewer."
-- **Automated:** Label length is checked in `AlertService.save()`. A JUnit test for the suggested and default labels will be added in Iteration 3.
+- **Automated:** Label length is checked in `AlertService.save()`. <span class="it3-added">`AlertControllerTests`: `blankLabelsFallBackToDefaults`, `typedLabelsAreKept`, `suggestedLabelMatchesTrigger`, `formOffersSuggestionForEachTrigger`. `AlertScheduleTest`: `promoOnlyRulesSuggestBuyNow`.</span>
 
 ---
 
 <span class="it2-removed">~~Story 4.6: Live TVM Preview (Removed per client feedback. The client asked us to drop the TVM kiosk canvas, so issue #60 (3 points) is closed and the preview code was removed in PR #100.)~~</span>
+
+---
+
+::: {.it3-added}
+### Story 4.7: Tenant Holiday Calendar
+
+- **GitHub Issue Title:** `[Alerts] Tenant Holiday Calendar`
+
+- **Iteration:** `3` (new, from the Nov 16 client feedback)
+
+- **Story Points:** `2`
+
+- **Status:** Done
+
+- **Story Description:** As an operator, I want to enter each holiday once for my client, so that every alert with "Show on holidays" ticked picks it up without being edited.
+
+- **Actors / Personas:** Authenticated Operator (`OPERATOR`), Caracal Administrator (`CLIENT_SERVICES`)
+
+- **Preconditions & Triggers:**
+  - *Precondition:* A tenant is selected in the navbar.
+  - *Trigger:* The user clicks **Holidays** on the Service Alerts page (`/fares/alerts/holidays`).
+
+- **Actions / Postconditions:**
+  - *Action:* The user enters a date and a name, and ticks **Every year** for recurring holidays like Christmas.
+  - *Postcondition:* The holiday is saved in `tenant_holidays` with who added it. Alerts with "Show on holidays" show on that date (every year if recurring).
+
+#### Acceptance Criteria
+
+1. Each tenant has its own list. Holidays added under NY Waterway don't affect Metra.
+2. A one-time holiday (Nov 26, 2026) matches that date only. A recurring one (Dec 25) matches the same day every year.
+3. A name (60 characters or fewer) and a valid date are required.
+4. The same date can't be added twice, including a recurring holiday on the same day as a one-time one.
+5. Removing a holiday asks for confirmation, and alerts stop showing on that date right away.
+
+#### Test Scenarios
+
+- **Manual (Success):** Add "Christmas Day", Dec 25, Every year. Make an alert with only "Show on holidays" ticked, then type Dec 25, 2027 into the form's test box and check that it says "Alert shows: Holiday".
+- **Manual (Failure / Edge Case):** Add Dec 25 again and check for "That date is already on the holiday list." Submit with a blank name and check for "Give the holiday a name."
+- **Automated:** `AlertScheduleControllerTests`: `holidaysCanBeAddedAndRemoved`, `duplicateOrBlankHolidayIsRejected`. `AlertScheduleTest`: `recurringChristmasHolidayShows`.
+
+---
+
+### Story 4.8: "When Will This Show?" Preview
+
+- **GitHub Issue Title:** `[Alerts] When Will This Show Preview`
+
+- **Iteration:** `3` (new, from the Nov 16 client feedback)
+
+- **Story Points:** `2`
+
+- **Status:** Done
+
+- **Story Description:** As an operator, I want to see the days an alert will show before I make it active, and test a specific date and time, so that I can catch a wrong schedule before riders see it.
+
+- **Actors / Personas:** Authenticated Operator (`OPERATOR`), Caracal Administrator (`CLIENT_SERVICES`)
+
+- **Preconditions & Triggers:**
+  - *Precondition:* The user is creating or editing an alert.
+  - *Trigger:* The user changes any field in **When it shows**, or types a date and time into the test box.
+
+- **Actions / Postconditions:**
+  - *Action:* The form sends its current, unsaved schedule to `POST /fares/alerts/preview`, which runs the same check riders get.
+  - *Postcondition:* The **When will this show?** card shows the next 14 days in New York time: red for all day, yellow for outside service hours only, grey for no alert. The test box says whether the alert shows at that moment, why, and when the ticket is valid.
+
+#### Acceptance Criteria
+
+1. The preview updates as soon as a schedule field changes, without saving.
+2. It uses the same code as the real check (`AlertSchedule.check`), so the preview and riders can't disagree.
+3. Schedule problems (for example hours that end before they start) show under the preview straight away.
+4. Holidays from Story 4.7 are included.
+
+#### Test Scenarios
+
+- **Manual (Success):** Tick Saturday and Sunday. Check that the two weekend days in the grid are red. Type next Saturday 10:00 AM into the test box and check for "Alert shows: Not scheduled on Saturday. Valid Monday."
+- **Manual (Failure / Edge Case):** Untick every day and clear the hours. Check that "Choose at least one rule for when this alert shows." appears under the preview.
+- **Automated:** `AlertScheduleControllerTests`: `previewReturnsFourteenDaysAndTestResult`, `previewReportsScheduleErrors`. `AlertScheduleTest`: `previewCoversFourteenDays`.
+
+---
+
+### Story 4.9: Archived Alerts and Copy as Draft
+
+- **GitHub Issue Title:** `[Alerts] Archived Alerts and Copy as Draft`
+
+- **Iteration:** `3` (new, from the Nov 16 client feedback)
+
+- **Story Points:** `2`
+
+- **Status:** Done
+
+- **Story Description:** As an operator, I want to see archived alerts with who archived them and what replaced them, and reuse one as a new draft, so that a seasonal warning doesn't have to be typed again.
+
+- **Actors / Personas:** Authenticated Operator (`OPERATOR`), Caracal Administrator (`CLIENT_SERVICES`)
+
+- **Preconditions & Triggers:**
+  - *Precondition:* The tenant has at least one archived alert.
+  - *Trigger:* The user opens the **Archived** tab and clicks **Copy as draft**.
+
+- **Actions / Postconditions:**
+  - *Action:* The archived row shows who archived it, the date, and "Replaced by #N" if an edit replaced it. **Copy as draft** copies the wording, routes, ticket and schedule into a new draft.
+  - *Postcondition:* A new, separate draft opens in the edit form. The archived alert is not changed.
+
+#### Acceptance Criteria
+
+1. The list has All, Drafts, Active and Archived tabs. The tab keeps the search and station filter.
+2. Archived rows show "By <email>", the archive date, and "Replaced by #N" when another alert replaced it.
+3. **Copy as draft** makes a new draft that does not replace anything, so making it active doesn't archive anything else.
+4. Archived alerts still can't be edited directly.
+
+#### Test Scenarios
+
+- **Manual (Success):** Archive an alert, open the Archived tab, click **Copy as draft**, change the date and save. Check that the archived alert is still there unchanged.
+- **Manual (Failure / Edge Case):** Post to `/fares/alerts/9999/copy` and check for "That alert no longer exists."
+- **Automated:** `AlertScheduleControllerTests`: `archivedTabShowsWhoArchivedAndWhatReplacedIt`, `copyAsDraftMakesANewSeparateDraft`.
+
+---
+
+### Story 4.10: Change Review and History
+
+- **GitHub Issue Title:** `[Alerts] Change Review and History`
+
+- **Iteration:** `3` (new, from the Nov 16 client feedback)
+
+- **Story Points:** `2`
+
+- **Status:** Done
+
+- **Story Description:** As an administrator, I want to see the old and new version side by side before an edit of a live alert goes live, and a history of every version, so that I know exactly what riders will see change and who changed it.
+
+- **Actors / Personas:** Authenticated Operator (`OPERATOR`), Caracal Administrator (`CLIENT_SERVICES`)
+
+- **Preconditions & Triggers:**
+  - *Precondition:* A live alert has been edited, so a draft with `replaces_alert_id` exists.
+  - *Trigger:* The user clicks **Review changes** on the draft (or **Details** on any alert).
+
+- **Actions / Postconditions:**
+  - *Action:* The details page (`/fares/alerts/{id}/details`) shows a table of every field (message, buttons per language, when it shows, ticket, routes added and removed), with changed rows highlighted, and a **Make active and archive #N** button.
+  - *Postcondition:* The history card lists every version of the alert: created, last edited, made active and archived, each with who and when (New York time), linked to that version.
+
+#### Acceptance Criteria
+
+1. A draft that replaces a live alert can't be made active straight from the list; the list shows **Review changes** instead, so the comparison is always seen first.
+2. Changed fields are highlighted. Route changes list what was added and removed (first five, then "and N more").
+3. The history follows the whole chain, both older versions and newer ones that replaced this alert.
+4. Opening the details of an alert that doesn't exist goes back to the list with an error.
+
+#### Test Scenarios
+
+- **Manual (Success):** Make an alert active, edit its message, then click **Review changes**. Check that the message row is highlighted with the old and new text, and the history shows "Created", "Made active" and "Created as an edit of #N".
+- **Manual (Failure / Edge Case):** Open `/fares/alerts/9999/details` and check that you're sent back to the list.
+- **Automated:** `AlertScheduleControllerTests`: `replacementDraftShowsChangesAndHistory`, `detailsForMissingAlertRedirects`.
+
+---
+
+### Story 4.11: End Date and "Showing Now" View
+
+- **GitHub Issue Title:** `[Alerts] End Date and Showing Now View`
+
+- **Iteration:** `3` (new, from the Nov 16 client feedback)
+
+- **Story Points:** `2`
+
+- **Status:** Done
+
+- **Story Description:** As an operator, I want alerts to stop on their own after an end date, and one page that lists which alerts riders see right now on each route, so that old warnings don't linger and I can answer "what is the rider seeing?" in one look.
+
+- **Actors / Personas:** Authenticated Operator (`OPERATOR`), Caracal Administrator (`CLIENT_SERVICES`)
+
+- **Preconditions & Triggers:**
+  - *Precondition:* A tenant is selected.
+  - *Trigger:* The user sets an **End date** on the form, or clicks **Showing now** on the Service Alerts page.
+
+- **Actions / Postconditions:**
+  - *Action:* `/fares/alerts/now` checks every active alert against the current New York time.
+  - *Postcondition:* A table lists each route with an alert showing now, the alert, why it shows, and when the ticket is valid. Active alerts past their end date show an **Ended** badge in the list and no longer show to riders.
+
+#### Acceptance Criteria
+
+1. After its end date an alert stops showing, without anyone archiving it.
+2. Drafts and archived alerts never appear on "Showing now".
+3. If nothing is showing, the page says riders can buy without a warning.
+4. The page states the time and time zone it checked.
+
+#### Test Scenarios
+
+- **Manual (Success):** Make an alert active that is closed on today's day. Open **Showing now** and check that its routes are listed with today's reason.
+- **Manual (Failure / Edge Case):** Make an alert active with an end date in the past and check that it has an **Ended** badge and is not on "Showing now".
+- **Automated:** `AlertScheduleControllerTests`: `showingNowListsActiveAlertsThatMatchNow`, `endedAlertIsMarkedInList`. `AlertScheduleTest`: `alertStopsAfterEndDate`.
+
+---
+
+### Story 4.12: Live Routes, Tickets and Languages from Caracal
+
+- **GitHub Issue Title:** `[Alerts] Real Routes and Languages`
+
+- **Iteration:** `3`
+
+- **Story Points:** `3`
+
+- **Status:** Done (PR #128)
+
+- **Story Description:** As an operator, I want the alert form to use my client's real stations, tickets and languages from Caracal, so that alerts match what riders actually pick at the machine.
+
+- **Actors / Personas:** Authenticated Operator (`OPERATOR`), Caracal Administrator (`CLIENT_SERVICES`)
+
+- **Preconditions & Triggers:**
+  - *Precondition:* A tenant is selected and the Caracal API is reachable.
+  - *Trigger:* The user opens the alert form.
+
+- **Actions / Postconditions:**
+  - *Action:* The form calls Caracal `site-list`, `product-list` and `tenant-get` (as `X-Actor: system`) through `FareService`.
+  - *Postcondition:* Routes are grouped by origin with select-all per origin and overall (up to 500 routes). The ticket dropdown lists the tenant's tickets. One message box shows per language in the tenant's `supportedLocales`.
+
+#### Acceptance Criteria
+
+1. Unknown site codes or tickets are rejected on save. A retired ticket already saved on the alert stays selectable.
+2. If Caracal is down, the form still opens and says routes could not be loaded; saving says the catalog isn't available.
+3. The tenant's main language must have a message. Wording in a language the tenant no longer lists is kept, not wiped.
+4. A form opened under one client can't be saved under another (if the client is switched in another tab).
+
+#### Test Scenarios
+
+- **Manual (Success):** Switch to Metra and open **New alert**. Check for English, Spanish, Polish and Chinese boxes and Metra's stations.
+- **Manual (Failure / Edge Case):** Stop the Caracal API and open the form. Check for the "Routes could not be loaded from Caracal" warning.
+- **Automated:** `AlertControllerTests`: `formListsCaracalRoutesAndTickets`, `formOffersSelectAllForEveryOriginAndOverall`, `caracalDownShowsRouteWarning`, `ticketListFailureStillShowsWarning`, `retiredTicketStaysSelectableAndSavesOnEdit`, `spanishFieldsShowForSpanishTenant`, `englishOnlyTenantHidesSpanishButKeepsSavedText`, `saveIsRefusedWhenClientChangedSinceFormOpened`. `AlertServiceCatalogTest` (12 tests).
+:::
 
 ---
 
@@ -253,6 +490,10 @@ Every alert is one row in `service_notices`, and its routes are rows in `service
 | Make active | Row set to `ACTIVE` with `published_by` and `published_at`. If it replaces an alert, the old row is set to `ARCHIVED` (`archived_by`, `archived_at`) in the same transaction. |
 | Archive | Row set to `ARCHIVED` with `archived_by` and `archived_at`. The row is kept. |
 | Delete (drafts only) | Row and its route rows are removed |
+| <span class="it3-added">Save the schedule (4.4, 4.11)</span> | <span class="it3-added">`service_start`, `service_end`, `show_on_holidays`, `start_date`, `end_date` on the row, plus one `service_notice_closed_days` row per ticked day. `trigger_type` is still filled for old reports.</span> |
+| <span class="it3-added">Wording per language (4.12)</span> | <span class="it3-added">One `service_notice_texts` row per language (`language`, `message`, `confirm_label`, `dismiss_label`). `message_en` keeps the main language's message for search.</span> |
+| <span class="it3-added">Add a holiday (4.7)</span> | <span class="it3-added">New `tenant_holidays` row (`tenant_code`, `holiday_date`, `recurring`, `name`, `created_by`)</span> |
+| <span class="it3-added">Copy as draft (4.9)</span> | <span class="it3-added">New `DRAFT` row with the same text, routes and schedule, and no `replaces_alert_id`</span> |
 :::
 
 ---
@@ -271,6 +512,26 @@ Every alert is one row in `service_notices`, and its routes are rows in `service
 <span class="it2-added">Iteration 1 planned 5 points (4.1 and 4.2) and finished 0, because the TVM preview took that iteration's time before the client dropped it. Iteration 2 finished all 7 points of 4.1, 4.2, and 4.3, plus part of 4.5. Story 4.4 (5 points) and the rest of 4.5 move to Iteration 3, along with the new stories from client feedback listed in Future Iterations.</span>
 
 ---
+
+::: {.it3-added}
+### Iteration 3 Progress and Velocity (Story Points)
+
+| Story | Points | Status |
+|---|---|---|
+| 4.4 Configurable Alert Schedule | 5 | Done |
+| 4.5 Clear Button Labels (rest) | 1 | Done |
+| 4.7 Tenant Holiday Calendar | 2 | Done |
+| 4.8 "When Will This Show?" Preview | 2 | Done |
+| 4.9 Archived Alerts and Copy as Draft | 2 | Done |
+| 4.10 Change Review and History | 2 | Done |
+| 4.11 End Date and "Showing Now" View | 2 | Done |
+| 4.12 Live Routes, Tickets and Languages | 3 | Done |
+| **Total** | **19** | **19 of 19 done** |
+
+**Velocity across the project:** Iteration 1 finished 0 of 5 planned points, Iteration 2 finished 7 points (plus part of 4.5), and Iteration 3 finished 19 points. The Iteration 1 points were lost to the TVM preview the client later dropped. Iteration 2 set up the data model and the draft/active/archived lifecycle, which made Iteration 3 faster: every new story reuses the same `ServiceAlert` row and the same schedule check (`AlertSchedule`), so the preview, "Showing now" and the rider check can't disagree. Most of Iteration 3's time went into Story 4.4 and into moving the form from hard-coded English/Spanish and sample routes to live Caracal data (4.12), including fixing the 403 errors from live Caracal by sending read calls as `X-Actor: system`.
+
+**What we would do next:** read each terminal's time zone from Caracal's site list instead of using New York for every tenant (Metra is in Chicago), list only routes Caracal actually serves once the route lookup from Epic 2 is merged, send active alerts to the TVM through a Caracal endpoint if Caracal adds one, and confirm the real service hours and message length limits with the client.
+:::
 
 #### UI Mockups <span class="it2-modified">(Updated for Iteration 2)</span>
 
@@ -315,20 +576,24 @@ Every alert is one row in `service_notices`, and its routes are rows in `service
 ```
 
 ::: {.it2-added}
-**Planned "When to show" section (Story 4.4, Iteration 3)**
+**"When it shows" section as built (Stories 4.4, 4.8, 4.11)** <span class="it3-modified">(Iteration 3)</span>
 
 ```text
 +--------------------------------------------------+
-| When to show                                     |
+| When it shows                                    |
 | Route does not run on:                           |
 |  [ ] Mon [x] Tue [ ] Wed [x] Thu [ ] Fri          |
-|  [x] Sat [x] Sun     (Weekends) (Weekdays)        |
+|  [x] Sat [x] Sun     Weekends  Weekdays  Clear    |
 | Service hours: [06:00 AM] to [09:30 PM]          |
-| [x] Show on holidays (from the holiday list)     |
-| [ ] Before start date [mm/dd/yyyy]               |
-|                                                  |
-| Next 7 days: Tue ■  Wed □  Thu ■  Fri □  Sat ■   |
-|  ■ = alert shows   □ = no alert                  |
+| [x] Show on holidays   (Holiday list)            |
+| Start date [mm/dd/yyyy]  End date [mm/dd/yyyy]   |
++--------------------------------------------------+
+| When will this show?                             |
+| [Sun 11/29][Mon 11/30][Tue 12/1] ... 14 days     |
+|  red = all day  yellow = outside hours  grey = no|
+| Test a date and time [12/05/2026 10:00 AM]       |
+| Alert shows: Not scheduled on Saturday.          |
+| Valid Monday.                                    |
 +--------------------------------------------------+
 ```
 :::

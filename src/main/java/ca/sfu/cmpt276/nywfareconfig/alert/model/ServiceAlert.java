@@ -10,15 +10,21 @@ import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.MapKeyColumn;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
 
+import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 
 @Entity
 @Table(name = "service_notices")
@@ -43,26 +49,42 @@ public class ServiceAlert {
     @Column(name = "start_date")
     private LocalDate startDate;
 
+    // When it shows (Story 4.4). New columns are nullable so Postgres can add them to existing rows.
+    // Days the route does not run
+    @ElementCollection(fetch = FetchType.EAGER)
+    @CollectionTable(name = "service_notice_closed_days", joinColumns = @JoinColumn(name = "notice_id"))
+    @Enumerated(EnumType.STRING)
+    @Column(name = "day_of_week", nullable = false, length = 10)
+    private Set<DayOfWeek> closedDays = new TreeSet<>();
+
+    // Service hours; outside them the alert shows. Both blank = no hours rule.
+    @Column(name = "service_start")
+    private LocalTime serviceStart;
+
+    @Column(name = "service_end")
+    private LocalTime serviceEnd;
+
+    // Show on the tenant's holidays (Story 4.7)
+    @Column(name = "show_on_holidays")
+    private Boolean showOnHolidays;
+
+    // Last day the alert shows (Story 4.11); blank = no end
+    @Column(name = "end_date")
+    private LocalDate endDate;
+
     @Column(name = "product_code", length = 40)
     private String productCode;
 
+    // Message in the tenant's main language, kept for the list page and search.
+    // The column name is from when alerts were English/Spanish only.
     @Column(name = "message_en", nullable = false, length = 500)
-    private String messageEn;
+    private String primaryMessage;
 
-    @Column(name = "message_es", length = 500)
-    private String messageEs;
-
-    @Column(name = "confirm_label_en", length = 40)
-    private String confirmLabelEn;
-
-    @Column(name = "confirm_label_es", length = 40)
-    private String confirmLabelEs;
-
-    @Column(name = "dismiss_label_en", length = 40)
-    private String dismissLabelEn;
-
-    @Column(name = "dismiss_label_es", length = 40)
-    private String dismissLabelEs;
+    // Wording per language code (en, es, fr, ...), following the tenant's supported locales
+    @ElementCollection(fetch = FetchType.EAGER)
+    @CollectionTable(name = "service_notice_texts", joinColumns = @JoinColumn(name = "notice_id"))
+    @MapKeyColumn(name = "language", length = 12)
+    private Map<String, AlertText> texts = new LinkedHashMap<>();
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
@@ -134,32 +156,36 @@ public class ServiceAlert {
         return startDate;
     }
 
+    public Set<DayOfWeek> getClosedDays() {
+        return closedDays;
+    }
+
+    public LocalTime getServiceStart() {
+        return serviceStart;
+    }
+
+    public LocalTime getServiceEnd() {
+        return serviceEnd;
+    }
+
+    public boolean isShowOnHolidays() {
+        return Boolean.TRUE.equals(showOnHolidays);
+    }
+
+    public LocalDate getEndDate() {
+        return endDate;
+    }
+
     public String getProductCode() {
         return productCode;
     }
 
-    public String getMessageEn() {
-        return messageEn;
+    public String getPrimaryMessage() {
+        return primaryMessage;
     }
 
-    public String getMessageEs() {
-        return messageEs;
-    }
-
-    public String getConfirmLabelEn() {
-        return confirmLabelEn;
-    }
-
-    public String getConfirmLabelEs() {
-        return confirmLabelEs;
-    }
-
-    public String getDismissLabelEn() {
-        return dismissLabelEn;
-    }
-
-    public String getDismissLabelEs() {
-        return dismissLabelEs;
+    public Map<String, AlertText> getTexts() {
+        return texts;
     }
 
     public AlertStatus getStatus() {
@@ -215,32 +241,39 @@ public class ServiceAlert {
         this.startDate = startDate;
     }
 
+    public void setClosedDays(Set<DayOfWeek> days) {
+        this.closedDays.clear();
+        if (days != null) {
+            this.closedDays.addAll(days);
+        }
+    }
+
+    public void setServiceHours(LocalTime start, LocalTime end) {
+        this.serviceStart = start;
+        this.serviceEnd = end;
+    }
+
+    public void setShowOnHolidays(boolean showOnHolidays) {
+        this.showOnHolidays = showOnHolidays;
+    }
+
+    public void setEndDate(LocalDate endDate) {
+        this.endDate = endDate;
+    }
+
     public void setProductCode(String productCode) {
         this.productCode = productCode;
     }
 
-    public void setMessageEn(String messageEn) {
-        this.messageEn = messageEn;
+    public void setPrimaryMessage(String primaryMessage) {
+        this.primaryMessage = primaryMessage;
     }
 
-    public void setMessageEs(String messageEs) {
-        this.messageEs = messageEs;
-    }
-
-    public void setConfirmLabelEn(String confirmLabelEn) {
-        this.confirmLabelEn = confirmLabelEn;
-    }
-
-    public void setConfirmLabelEs(String confirmLabelEs) {
-        this.confirmLabelEs = confirmLabelEs;
-    }
-
-    public void setDismissLabelEn(String dismissLabelEn) {
-        this.dismissLabelEn = dismissLabelEn;
-    }
-
-    public void setDismissLabelEs(String dismissLabelEs) {
-        this.dismissLabelEs = dismissLabelEs;
+    public void setTexts(Map<String, AlertText> texts) {
+        this.texts.clear();
+        if (texts != null) {
+            this.texts.putAll(texts);
+        }
     }
 
     public void setStatus(AlertStatus status) {

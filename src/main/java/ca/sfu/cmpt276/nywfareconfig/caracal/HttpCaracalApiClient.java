@@ -47,6 +47,9 @@ public class HttpCaracalApiClient implements CaracalApiClient {
         this.zonalMetadataProvider = zonalMetadataProvider;
     }
 
+    // Reads (tenant, sites, products, rate tables, price-simulate) go out as X-Actor: system.
+    // Live Caracal answers 403 to operator:<email> on these; operator is for writes (Epic 5 publishing).
+
     // Compatibility constructor for existing publication tests.
     public HttpCaracalApiClient(
             RestClient caracalRestClient,
@@ -83,7 +86,7 @@ public class HttpCaracalApiClient implements CaracalApiClient {
 
         CaracalCatalogDtos.TenantDetail response = get(
                 "/tenant-get?tenantCode={tenantCode}",
-                false,
+                true,
                 CaracalCatalogDtos.TenantDetail.class,
                 "loading details for tenant " + tenantCode,
                 tenantCode);
@@ -391,15 +394,14 @@ public class HttpCaracalApiClient implements CaracalApiClient {
 
         return execute(actionDescription, () -> {
             try {
-                CaracalCatalogDtos.RateTableGetResponse response =
-                        caracalRestClient
-                                .post()
-                                .uri("/rate-table-get")
-                                .attribute("useSystemActor", false)
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .body(requestPayload)
-                                .retrieve()
-                                .body(CaracalCatalogDtos.RateTableGetResponse.class);
+                CaracalCatalogDtos.RateTableGetResponse response = caracalRestClient
+                        .post()
+                        .uri("/rate-table-get")
+                        .attribute("useSystemActor", true)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(requestPayload)
+                        .retrieve()
+                        .body(CaracalCatalogDtos.RateTableGetResponse.class);
 
                 if (response == null) {
                     throw new CaracalApiException(
@@ -498,15 +500,14 @@ public class HttpCaracalApiClient implements CaracalApiClient {
 
         return execute(actionDescription, () -> {
             try {
-                CaracalSimulationDtos.PriceSimulateResponse response =
-                        caracalRestClient
-                                .post()
-                                .uri("/price-simulate")
-                                .attribute("useSystemActor", false)
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .body(requestPayload)
-                                .retrieve()
-                                .body(CaracalSimulationDtos.PriceSimulateResponse.class);
+                CaracalSimulationDtos.PriceSimulateResponse response = caracalRestClient
+                        .post()
+                        .uri("/price-simulate")
+                        .attribute("useSystemActor", true)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(requestPayload)
+                        .retrieve()
+                        .body(CaracalSimulationDtos.PriceSimulateResponse.class);
 
                 if (response == null
                         || response.pricing() == null
@@ -548,14 +549,13 @@ public class HttpCaracalApiClient implements CaracalApiClient {
             String actionDescription,
             Object... uriVars) {
 
-        return execute(
-                actionDescription,
-                () -> caracalRestClient
-                        .get()
-                        .uri(uri, uriVars)
-                        .attribute("useSystemActor", useSystemActor)
-                        .retrieve()
-                        .body(responseType));
+        return execute(actionDescription, () -> caracalRestClient
+                .get()
+                .uri(uri, uriVars)
+                // CaracalActorInterceptor reads this to pick the X-Actor header
+                .attribute("useSystemActor", useSystemActor)
+                .retrieve()
+                .body(responseType));
     }
 
     private <T> T execute(

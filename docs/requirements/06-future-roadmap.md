@@ -1,7 +1,7 @@
 ## Future Enhancements, Scope Decisions & Known Limitations
 
 ::: {.it3-added}
-In **Iteration 3 (v3.0)**, the team completed the core end-to-end fare configuration lifecycle, promoting the Iteration 2 backlog items for live Caracal REST API integration (`Stories 1.15`, `2.1`, `2.6b`, `3.4-3.6`, `5.2-5.4`), Zonal rate tier inspection and creation (`Stories 2.3a`, `2.3b`, `2.4a`), permanent product phase-outs (`Story 3.2`), and expanded multi-day/holiday service alert schedules (`Story 4.4`) into their respective Epic specification sections.
+In **Iteration 3 (v3.0)**, the team completed the core end-to-end fare configuration lifecycle, promoting the Iteration 2 backlog items for live Caracal REST API integration (`Stories 1.15`, `2.1`, `2.6b`, `3.4-3.6`, `5.2-5.4`), Zonal rate tier inspection and creation (`Stories 2.3a`, `2.3b`, `2.4a`), permanent product phase-outs (`Story 3.2`), and the full service alert workflow (`Stories 4.4`, `4.5`, `4.7-4.12`) into their respective Epic specification sections.
 
 Because Iteration 3 concludes the initial project release, this section documents:
 
@@ -19,15 +19,12 @@ During Iteration 3, the team prioritized delivering a complete, end-to-end produ
   - **Epic 1:** Authenticated operator identity propagation (`X-Actor` header) across outbound Caracal REST requests (`Story 1.15`).
   - **Epic 2:** Live matrix hydration via `price-simulate` with a pricing date (`at`) selector, live Zonal hydration (with backend `FARE_CLASS` support defaulting to `FULL`), deterministic rate-tier color indicators, symmetric rate tier inspection and new tier creation (`Stories 2.1`, `2.3a`, `2.3b`, `2.4a`), and batch matrix dispatch to `od-matrix-set` (`Story 2.6b`).
   - **Epic 3:** Permanent product phase-out lifecycle persistence with `CLIENT_SERVICES` guardrails (`Story 3.2`), live Caracal API synchronization for `rate-assignment-update` and `when-condition-create` (`Story 3.4`), expanded automated verification tests (`Story 3.5`), and operational availability documentation (`Story 3.6`).
-  - **Epic 4:** Expanded multi-day, weekday/weekend, and holiday service alert schedules (`Story 4.4`).
+  - **Epic 4:** Alert schedules by closed days, service hours, holidays and end date (`Story 4.4`), suggested button labels (`Story 4.5`), a tenant holiday calendar (`Story 4.7`), a 14-day "when will this show" preview (`Story 4.8`), archived alerts with copy as draft (`Story 4.9`), change review and version history (`Story 4.10`), a "showing now" view (`Story 4.11`), and routes, tickets and languages loaded live from Caracal (`Story 4.12`).
   - **Epic 5:** Baseline discrepancy validation against the NY Waterway reference dataset (`Story 5.2`), `CLIENT_SERVICES`-gated catalog publication via `catalog-publish` (`Story 5.3`), and read-only Audit Log and Publication History views (`Story 5.4`).
 - <span class="it2-removed">~~**Removed from Scope per Client Feedback:**~~</span>
   - <span class="it2-removed">~~**Story 1.14 — Google OAuth2 SSO Login (`3 pts`):** Excluded to concentrate engineering capacity on core pricing, availability, validation, and publishing workflows.~~</span>
   - <span class="it2-removed">~~**Story 4.6 — Live TVM Kiosk Canvas Preview (`3 pts`):** Removed per client guidance in favor of clear bilingual message authoring, configurable button labels, and accurate schedule triggers.~~</span>
 
-<span class="it2-removed">~~**Removed from Scope per Client Feedback:**~~</span>
-<span class="it2-removed">~~**Story 1.14 - Google OAuth2 SSO Login (`3 pts`):** Excluded to concentrate engineering capacity on core pricing, availability, validation, and publishing workflows.~~</span>
-<span class="it2-removed">~~**Story 4.6 - Live TVM Kiosk Canvas Preview (`3 pts`):** Removed per client guidance in favor of clear bilingual message authoring, configurable button labels, and accurate schedule triggers.~~</span>
 :::
 
 ### 2. Future Enhancements (Post-Iteration 3 Backlog)
@@ -53,6 +50,11 @@ During Iteration 3, the team prioritized delivering a complete, end-to-end produ
 - **Cell-Level Zonal Availability Overrides:** Enable Zonal (`METRA`) operators to toggle `NOT_SOLD` availability per `(ORIGIN_ZONE, DEST_ZONE)` pair in addition to station-level availability rules.
 
 #### Epic 4: Extended Service Alert Workflows & Multi-Locale Expansion
+- **Per-Terminal Time Zones:** Alert schedules are checked in New York time for every tenant. Reading each terminal's time zone from Caracal's site data would make schedules correct for tenants elsewhere, such as Metra in Chicago.
+- **Only Routes Caracal Serves:** The alert form lists every origin and destination pair from `site-list`, including pairs with no service. Filtering to served routes, using the rate-table lookup Epic 2 already does for the fare grid, would keep the route list short and accurate.
+- **Sending Active Alerts to Ticket Machines:** Alerts are stored and managed in our database, but Caracal has no endpoint for pushing them to TVMs. If Caracal adds one, active alerts could be published alongside the fare catalog in Epic 5.
+- **Client-Confirmed Limits:** The 200 character message limit, the 20 character button limit and the default service hours are our best estimates. These should be confirmed against the real TVM screen with the client.
+- **Automatic Archiving of Ended Alerts:** An alert past its end date stops showing and is marked Ended on the list, but stays Active until someone archives it. A daily job could archive ended alerts so the Active tab stays clean.
 
 #### Epic 5: Multi-Tenant Reference Baselines & Cross-Epic Guardrails
 
@@ -79,5 +81,6 @@ The following architectural boundaries and environment constraints were identifi
 6. **Timestamp-Dependent Fare Simulation (`at` Parameter):** Because `price-simulate` evaluates `WhenCondition` rules against a specific timestamp, time-gated products (such as weekend-only tickets or monthly passes sold between the 20th and 10th) return business `4xx` responses outside their active window. Operators must use the grid's date selector to preview and edit time-gated fares on off-days.
 7. **Explicit Tenant-to-Grid-Mode Resolution:** Grid mode selection (`METRA` mapped to Zonal mode; all other tenants mapped to O-D mode) is currently resolved explicitly in the tenant service layer and should be migrated to metadata-driven configuration once Caracal exposes tenant grid-mode attributes.
 8. **Private Local Caracal Container vs. Public Cloud Deployment:** The upstream Caracal Go server runs inside a private local Docker container rather than a publicly hosted endpoint. As a result, the public Render deployment supports all local PostgreSQL features (authentication, RBAC, user management, local draft staging, and bilingual service alerts) while displaying a non-blocking connectivity banner on live Caracal API calls; full live simulation and catalog publication require running the application alongside the local Caracal Docker environment.
+9. **One Time Zone for Service Alert Schedules:** Alert schedules use `America/New_York` for every tenant because Caracal's site data does not yet give a time zone per terminal. A route that closes at 9:30 PM is checked against 9:30 PM New York time even for a tenant in another zone.
 
 :::

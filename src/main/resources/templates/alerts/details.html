@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Alert Details | NYW Fare Config</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+</head>
+
+<body class="d-flex vh-100 overflow-hidden">
+
+    <div th:replace="~{fragments/sidebar :: sidebar-nav('alerts')}"></div>
+
+    <div class="d-flex flex-column flex-grow-1 overflow-hidden" style="min-width: 0;">
+
+        <div th:replace="~{fragments/navbar :: top-navbar}"></div>
+
+        <main class="flex-grow-1 p-4 overflow-y-auto" style="min-width: 0;">
+            <a th:href="@{/fares/alerts}" class="small text-decoration-none">
+                <i class="bi bi-arrow-left"></i> Back to alerts
+            </a>
+            <div class="d-flex justify-content-between align-items-center mt-2 mb-3">
+                <h1 class="h3 mb-0">
+                    Alert <span th:text="|#${alert.id}|">#7</span>
+                    <span class="badge fs-6 align-middle" th:text="${alert.status.label}"
+                        th:classappend="${alert.status.name() == 'ACTIVE'} ? 'text-bg-success' : (${alert.status.name() == 'DRAFT'} ? 'text-bg-warning' : 'text-bg-secondary')">Draft</span>
+                </h1>
+                <div class="d-flex gap-2">
+                    <a th:unless="${alert.status.name() == 'ARCHIVED'}" th:href="@{/fares/alerts/{id}/edit(id=${alert.id})}"
+                        class="btn btn-outline-primary">Edit</a>
+                    <form th:if="${alert.status.name() == 'ARCHIVED'}" th:action="@{/fares/alerts/{id}/copy(id=${alert.id})}" method="post">
+                        <button type="submit" class="btn btn-outline-primary">Copy as draft</button>
+                    </form>
+                </div>
+            </div>
+
+            <div class="row g-4">
+                <div class="col-lg-7">
+                    <!-- Story 4.10: what changes when this draft replaces the live alert -->
+                    <div th:if="${live != null}" class="card mb-4 border-success">
+                        <div class="card-header fw-semibold">
+                            Changes from live alert <a th:href="@{/fares/alerts/{id}/details(id=${live.id})}" th:text="|#${live.id}|">#5</a>
+                        </div>
+                        <div class="card-body p-0">
+                            <table class="table table-sm mb-0 align-middle">
+                                <thead class="table-light">
+                                    <tr><th>Field</th><th>Live now</th><th>After this goes live</th></tr>
+                                </thead>
+                                <tbody>
+                                    <tr th:each="row : ${changes}" th:classappend="${row.changed} ? 'table-warning'">
+                                        <td class="small fw-semibold" th:text="${row.field}">Message</td>
+                                        <td class="small" th:text="${row.before ?: '(blank)'}">Old</td>
+                                        <td class="small" th:text="${row.after ?: '(blank)'}">New</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                        <div class="card-footer">
+                            <form th:action="@{/fares/alerts/{id}/activate(id=${alert.id})}" method="post"
+                                onsubmit="return confirm('Make this draft live? The current live alert is archived.');">
+                                <button type="submit" class="btn btn-success">Make active and archive #<span th:text="${live.id}">5</span></button>
+                            </form>
+                            <div class="form-text">Changed rows are highlighted.</div>
+                        </div>
+                    </div>
+
+                    <div class="card mb-4">
+                        <div class="card-header fw-semibold">Wording</div>
+                        <div class="card-body">
+                            <div th:each="entry : ${alert.texts}" class="mb-3">
+                                <div class="small fw-semibold text-muted"
+                                    th:text="${languageNames.get(entry.key) ?: #strings.toUpperCase(entry.key)}">English</div>
+                                <div th:text="${entry.value.message ?: '(no message)'}">Message</div>
+                                <div class="small text-muted">
+                                    Buttons: <span th:text="${entry.value.confirmLabel}">Continue</span> /
+                                    <span th:text="${entry.value.dismissLabel}">Cancel</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="card mb-4">
+                        <div class="card-header fw-semibold">Shows on</div>
+                        <div class="card-body">
+                            <p class="mb-2" th:text="${schedule}">Closed Sat, Sun</p>
+                            <p class="mb-2 small">Ticket: <span th:text="${alert.productCode ?: 'All tickets'}">All tickets</span></p>
+                            <div class="small" th:text="|Routes: ${alert.routeKeys.size()}|">Routes: 3</div>
+                            <div class="small text-muted" style="max-height: 160px; overflow-y: auto;">
+                                <div th:each="key : ${alert.routeKeys}" th:text="${#strings.replace(key, ':', ' → ')}">PIER11 → HOB14ST</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Story 4.10: every version of this alert, oldest first -->
+                <div class="col-lg-5">
+                    <div class="card">
+                        <div class="card-header fw-semibold">History <span class="small fw-normal text-muted">(New York time)</span></div>
+                        <ul class="list-group list-group-flush">
+                            <li th:each="event : ${history}" class="list-group-item small">
+                                <div class="fw-semibold">
+                                    <span th:text="${event.action}">Created</span>
+                                    <a th:href="@{/fares/alerts/{id}/details(id=${event.alertId})}" class="fw-normal"
+                                        th:text="|#${event.alertId}|">#5</a>
+                                </div>
+                                <div class="text-muted">
+                                    <span th:text="${event.actor ?: 'unknown'}">admin@example.com</span>,
+                                    <span th:text="${event.localTime == null ? '' : #temporals.format(event.localTime, 'MMM d, yyyy h:mm a')}">Nov 28, 2026 3:00 PM</span>
+                                </div>
+                            </li>
+                        </ul>
+                        <div th:if="${replacedById != null}" class="card-footer small">
+                            Replaced by <a th:href="@{/fares/alerts/{id}/details(id=${replacedById})}" th:text="|#${replacedById}|">#8</a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+
+</html>
