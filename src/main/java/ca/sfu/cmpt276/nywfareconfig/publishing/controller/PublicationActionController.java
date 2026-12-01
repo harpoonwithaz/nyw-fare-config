@@ -31,7 +31,7 @@ public class PublicationActionController {
 
         Tenant tenant = tenantContext.getSelectedTenant();
 
-        if (tenant == null || !"NYW_SANDBOX".equals(tenant.getCode())) {
+        if (tenant == null || !tenant.isSandbox() || !tenant.isOdMode()) {
 
             return ResponseEntity.badRequest().body(
                     "Select NYW_SANDBOX before publishing.");

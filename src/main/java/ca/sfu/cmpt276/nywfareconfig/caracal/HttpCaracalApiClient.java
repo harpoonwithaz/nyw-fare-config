@@ -147,7 +147,7 @@ public class HttpCaracalApiClient implements CaracalApiClient {
                             + tenantCode + ".");
         }
 
-        return response.products();
+        return response.products() != null ? response.products() : List.of();
     }
 
     // ============================================================
@@ -234,9 +234,9 @@ public class HttpCaracalApiClient implements CaracalApiClient {
             String destCode,
             BigDecimal price) {
 
-        if (!"NYW_SANDBOX".equals(tenantCode)) {
+        if (isNullOrBlank(tenantCode)) {
             throw new IllegalArgumentException(
-                    "Fare updates are restricted to NYW_SANDBOX.");
+                    "Tenant code must not be blank.");
         }
 
         if (isNullOrBlank(priceRuleSetName)
@@ -272,9 +272,9 @@ public class HttpCaracalApiClient implements CaracalApiClient {
             String assignmentId,
             String cellType) {
 
-        if (!"NYW_SANDBOX".equals(tenantCode)) {
+        if (isNullOrBlank(tenantCode)) {
             throw new IllegalArgumentException(
-                    "Rate assignment updates are restricted to NYW_SANDBOX.");
+                    "Tenant code must not be blank.");
         }
 
         if (isNullOrBlank(assignmentId)) {

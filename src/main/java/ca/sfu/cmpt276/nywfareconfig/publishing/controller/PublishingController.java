@@ -40,7 +40,7 @@ public class PublishingController {
                 : null;
 
         boolean publishingSupported =
-                "NYW_SANDBOX".equals(tenantCode);
+                selectedTenant != null && selectedTenant.isSandbox() && selectedTenant.isOdMode();
 
         List<ConfigurationChangeView> fareChanges =
                 publishingSupported

@@ -18,7 +18,7 @@ import tools.jackson.databind.JsonNode;
 @Service
 public class PublishingService {
 
-    private static final String TENANT = "NYW_SANDBOX";
+    
 
     private final CaracalApiClient caracalApiClient;
     private final FarePublicationService farePublicationService;
@@ -26,7 +26,6 @@ public class PublishingService {
 
     private final AtomicBoolean publishing = new AtomicBoolean(false);
 
-    private boolean publicationOutcomeUncertain = false;
 
     public PublishingService(
             CaracalApiClient caracalApiClient,
@@ -40,7 +39,7 @@ public class PublishingService {
 
     public JsonNode publish(Tenant tenant) {
 
-        if (tenant == null || !TENANT.equals(tenant.getCode())) {
+        if (tenant == null || !tenant.isSandbox() || !tenant.isOdMode()) {
             throw new IllegalArgumentException(
                     "Invalid publishing tenant.");
         }
@@ -53,40 +52,40 @@ public class PublishingService {
 
         try {
 
-            // Prevent retries when a previous outcome is uncertain.
-            if (publicationOutcomeUncertain) {
-                throw new IllegalStateException(
-                        "Previous publication outcome is uncertain. "
-                        + "Check publication history before retrying.");
-            }
+            // Retries retrieve fresh history and revalidate pending drafts.
 
             // Retrieve existing publication history.
             Set<String> previousIds = getPublicationIds(
-                    caracalApiClient.fetchPublicationHistory(TENANT));
+                    caracalApiClient.fetchPublicationHistory(tenant.getCode()));
 
-            // Apply staged PostgreSQL fare changes to Caracal.
-            List<FareDraft> appliedDrafts =
-                    farePublicationService.applyPendingFareChanges(tenant);
+            // Prepare and validate both sets of drafts before any mutation.
+            var farePlan =
+                    farePublicationService.prepareFareChanges(tenant);
 
-            // Apply staged PostgreSQL availability changes to Caracal.
-            List<AvailabilityRule> appliedAvailabilityRules =
+            var availabilityPlan =
                     availabilityPublicationService
-                            .applyPendingAvailabilityChanges(tenant);
+                            .prepareAvailabilityChanges(tenant);
 
-            if (appliedDrafts.isEmpty()
-                    && appliedAvailabilityRules.isEmpty()) {
-
+            if (farePlan.drafts().isEmpty()
+                    && availabilityPlan.rules().isEmpty()) {
                 throw new IllegalStateException(
                         "No pending configuration changes to publish.");
             }
 
-            // Schedule publication will be integrated separately.
+            List<FareDraft> appliedDrafts =
+                    farePublicationService.applyPreparedFareChanges(
+                            tenant, farePlan);
+
+            List<AvailabilityRule> appliedAvailabilityRules =
+                    availabilityPublicationService
+                            .applyPreparedAvailabilityChanges(
+                                    availabilityPlan);
 
             // Publish the updated Caracal catalog.
-            publicationOutcomeUncertain = true;
+
 
             JsonNode publishResponse =
-                    caracalApiClient.publishCatalog(TENANT);
+                    caracalApiClient.publishCatalog(tenant.getCode());
 
             if (publishResponse == null) {
                 throw new IllegalStateException(
@@ -109,7 +108,7 @@ public class PublishingService {
 
             // Retrieve updated publication history.
             JsonNode updatedHistory =
-                    caracalApiClient.fetchPublicationHistory(TENANT);
+                    caracalApiClient.fetchPublicationHistory(tenant.getCode());
 
             getPublicationIds(updatedHistory);
 
@@ -121,7 +120,7 @@ public class PublishingService {
 
                 if (expectedPublicationId.equals(id)
                         && !previousIds.contains(id)
-                        && "CATALOG".equals(
+                        && "CATALOG".equalsIgnoreCase(
                                 publication.path("kind").asText())) {
 
                     // Finalize PostgreSQL changes only after verification.
@@ -136,7 +135,6 @@ public class PublishingService {
                                         appliedAvailabilityRules);
                     }
 
-                    publicationOutcomeUncertain = false;
 
                     return publication;
                 }

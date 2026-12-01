@@ -22,7 +22,7 @@ import tools.jackson.databind.JsonNode;
 @Service
 public class FarePublicationService {
 
-    private static final String TENANT = "NYW_SANDBOX";
+    
 
     private final FareDraftService fareDraftService;
     private final FareService fareService;
@@ -39,8 +39,12 @@ public class FarePublicationService {
     }
 
     public List<FareDraft> applyPendingFareChanges(Tenant tenant) {
+        return applyPreparedFareChanges(tenant, prepareFareChanges(tenant));
+    }
 
-        if (tenant == null || !TENANT.equals(tenant.getCode())) {
+    public FarePublicationPlan prepareFareChanges(Tenant tenant) {
+
+        if (tenant == null || !tenant.isSandbox()) {
             throw new IllegalArgumentException(
                     "Fare publication is restricted to NYW_SANDBOX.");
         }
@@ -51,7 +55,7 @@ public class FarePublicationService {
         }
 
         List<FareDraft> drafts =
-                fareDraftService.getPendingDrafts(TENANT);
+                fareDraftService.getPendingDrafts(tenant.getCode());
 
         List<FareUpdate> updates = new ArrayList<>();
 
@@ -61,7 +65,7 @@ public class FarePublicationService {
         // Validate all pending drafts before applying any mutations.
         for (FareDraft draft : drafts) {
 
-            if (!TENANT.equals(draft.getTenantCode())
+            if (!tenant.getCode().equals(draft.getTenantCode())
                     || draft.getGridMode() != GridMode.OD) {
 
                 throw new IllegalStateException(
@@ -142,13 +146,24 @@ public class FarePublicationService {
             }
         }
 
+        return new FarePublicationPlan(
+                List.copyOf(drafts),
+                List.copyOf(updates));
+    }
+
+    public List<FareDraft> applyPreparedFareChanges(
+            Tenant tenant, FarePublicationPlan plan) {
+
+        List<FareDraft> drafts = plan.drafts();
+        List<FareUpdate> updates = plan.updates();
+
         // Apply validated fare changes to Caracal.
         for (FareUpdate update : updates) {
 
             FareDraft draft = update.draft();
 
             JsonNode response = caracalApiClient.updateOdMatrix(
-                    TENANT,
+                    tenant.getCode(),
                     update.priceRuleSetName(),
                     draft.getOriginIdentifier(),
                     draft.getDestIdentifier(),
@@ -202,7 +217,12 @@ public class FarePublicationService {
                                 + draft.getId()));
     }
 
-    private record FareUpdate(
+    public record FarePublicationPlan(
+            List<FareDraft> drafts,
+            List<FareUpdate> updates) {
+    }
+
+    public record FareUpdate(
             FareDraft draft,
             String priceRuleSetName) {
     }

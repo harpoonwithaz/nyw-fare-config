@@ -315,7 +315,7 @@ public class FareDraftService {
                             "Published draft no longer exists: "
                             + publishedDraft.getId()));
 
-            if (!"NYW_SANDBOX".equals(currentDraft.getTenantCode())
+            if (!java.util.Objects.equals(publishedDraft.getTenantCode(), currentDraft.getTenantCode())
                     || currentDraft.getDraftStatus() != DraftStatus.PENDING) {
 
                 throw new IllegalStateException(
@@ -342,7 +342,10 @@ public class FareDraftService {
 
             fareDraftRepository.saveAll(draftsToCommit);
 
-            changeTracker.markChanged("NYW_SANDBOX");
+            draftsToCommit.stream()
+                    .map(FareDraft::getTenantCode)
+                    .distinct()
+                    .forEach(changeTracker::markChanged);
         }
     }
 

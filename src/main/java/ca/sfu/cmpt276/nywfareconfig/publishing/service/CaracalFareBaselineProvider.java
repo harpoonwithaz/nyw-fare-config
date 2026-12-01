@@ -2,7 +2,7 @@ package ca.sfu.cmpt276.nywfareconfig.publishing.service;
 
 import java.math.BigDecimal;
 import java.util.List;
-import java.util.Map;
+
 
 import org.springframework.stereotype.Service;
 
@@ -14,22 +14,9 @@ import ca.sfu.cmpt276.nywfareconfig.fare.model.GridMode;
 @Service
 public class CaracalFareBaselineProvider implements FareBaselineProvider {
 
-    private static final Map<String, String> LEGACY_SITES = Map.of(
-            "midtown / w. 39th st", "MIDTOWN",
-            "hoboken 14th st", "HOB14ST",
-            "brookfield place", "BROOKFD",
-            "pier 11 / wall st", "PIER11",
-            "edgewater", "EDGEWTR",
-            "port imperial", "PORTIMP"
-    );
+    
 
-    private static final Map<String, String> LEGACY_PRODUCTS = Map.of(
-            "adult one-way", "ADULT_ONEWAY",
-            "child one-way", "CHILD_ONEWAY",
-            "senior 65+", "SENIOR_ONEWAY",
-            "10-trip pass", "FULL_10TRIP",
-            "monthly pass", "FULL_MONTHLY"
-    );
+    
 
     private final CaracalApiClient caracalApiClient;
 
@@ -71,13 +58,12 @@ public class CaracalFareBaselineProvider implements FareBaselineProvider {
         List<CaracalCatalogDtos.SiteSummary> sites =
                 caracalApiClient.fetchSites(tenantCode);
 
-        String resolvedIdentifier = LEGACY_SITES.getOrDefault(
-                identifier.toLowerCase(), identifier);
+        String resolvedIdentifier = identifier;
 
         return sites.stream()
                 .filter(site ->
-                        site.siteCode().equalsIgnoreCase(resolvedIdentifier)
-                        || site.name().equalsIgnoreCase(resolvedIdentifier))
+                        resolvedIdentifier.equalsIgnoreCase(site.siteCode())
+                        || resolvedIdentifier.equalsIgnoreCase(site.name()))
                 .map(CaracalCatalogDtos.SiteSummary::siteCode)
                 .findFirst()
                 .orElseThrow(() -> new IllegalArgumentException(
@@ -88,12 +74,11 @@ public class CaracalFareBaselineProvider implements FareBaselineProvider {
         List<CaracalCatalogDtos.ProductSummary> products =
                 caracalApiClient.fetchProducts(tenantCode);
 
-        String resolvedIdentifier = LEGACY_PRODUCTS.getOrDefault(
-                identifier.toLowerCase(), identifier);
+        String resolvedIdentifier = identifier;
 
         return products.stream()
                 .filter(product ->
-                        product.code().equalsIgnoreCase(resolvedIdentifier))
+                        resolvedIdentifier.equalsIgnoreCase(product.code()))
                 .map(CaracalCatalogDtos.ProductSummary::code)
                 .findFirst()
                 .orElseGet(() ->
@@ -107,7 +92,7 @@ public class CaracalFareBaselineProvider implements FareBaselineProvider {
         List<CaracalCatalogDtos.ProductSummary> matches =
                 products.stream()
                         .filter(product ->
-                                product.name().equalsIgnoreCase(identifier))
+                                identifier.equalsIgnoreCase(product.name()))
                         .toList();
 
         if (matches.size() != 1) {

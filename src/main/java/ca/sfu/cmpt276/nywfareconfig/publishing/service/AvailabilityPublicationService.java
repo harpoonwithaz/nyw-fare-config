@@ -19,7 +19,7 @@ import ca.sfu.cmpt276.nywfareconfig.tenant.model.Tenant;
 @Service
 public class AvailabilityPublicationService {
 
-    private static final String TENANT = "NYW_SANDBOX";
+    
 
     private final AvailabilityRuleRepository availabilityRuleRepository;
     private final CaracalApiClient caracalApiClient;
@@ -34,8 +34,14 @@ public class AvailabilityPublicationService {
 
     public List<AvailabilityRule> applyPendingAvailabilityChanges(
             Tenant tenant) {
+        return applyPreparedAvailabilityChanges(
+                prepareAvailabilityChanges(tenant));
+    }
 
-        if (tenant == null || !TENANT.equals(tenant.getCode())) {
+    public AvailabilityPublicationPlan prepareAvailabilityChanges(
+            Tenant tenant) {
+
+        if (tenant == null || !tenant.isSandbox()) {
             throw new IllegalArgumentException(
                     "Availability publication is restricted to NYW_SANDBOX.");
         }
@@ -47,14 +53,14 @@ public class AvailabilityPublicationService {
 
         List<AvailabilityRule> pendingRules =
                 availabilityRuleRepository
-                        .findByTenantCodeAndPendingPublishTrue(TENANT);
+                        .findByTenantCodeAndPendingPublishTrue(tenant.getCode());
 
         List<AvailabilityUpdate> updates = new ArrayList<>();
 
         // Validate all pending rules before applying any mutations.
         for (AvailabilityRule rule : pendingRules) {
 
-            if (!TENANT.equals(rule.getTenantCode())) {
+            if (!tenant.getCode().equals(rule.getTenantCode())) {
                 throw new IllegalStateException(
                         "Unsupported availability rule: " + rule.getId());
             }
@@ -119,6 +125,17 @@ public class AvailabilityPublicationService {
                     targetCellType));
         }
 
+        return new AvailabilityPublicationPlan(
+                List.copyOf(pendingRules),
+                List.copyOf(updates));
+    }
+
+    public List<AvailabilityRule> applyPreparedAvailabilityChanges(
+            AvailabilityPublicationPlan plan) {
+
+        List<AvailabilityRule> pendingRules = plan.rules();
+        List<AvailabilityUpdate> updates = plan.updates();
+
         // Apply validated availability changes to Caracal.
         for (AvailabilityUpdate update : updates) {
 
@@ -129,7 +146,7 @@ public class AvailabilityPublicationService {
             }
 
             caracalApiClient.updateRateAssignment(
-                    TENANT,
+                    update.rule().getTenantCode(),
                     update.assignmentId(),
                     update.targetCellType());
         }
@@ -177,7 +194,7 @@ public class AvailabilityPublicationService {
                                     "Availability rule no longer exists: "
                                             + publishedRule.getId()));
 
-            if (!TENANT.equals(currentRule.getTenantCode())
+            if (!Objects.equals(publishedRule.getTenantCode(), currentRule.getTenantCode())
                     || !currentRule.isPendingPublish()
                     || !Objects.equals(
                             currentRule.getLastUpdated(),
@@ -218,7 +235,7 @@ public class AvailabilityPublicationService {
 
         List<RateAssignmentSummary> assignments =
                 caracalApiClient.fetchRateTable(
-                        new RateTableGetRequest(TENANT, rateTableName))
+                        new RateTableGetRequest(rule.getTenantCode(), rateTableName))
                         .orElseThrow(() -> new IllegalStateException(
                                 "No rate table found for site "
                                         + rule.getSiteCode()));
@@ -257,7 +274,12 @@ public class AvailabilityPublicationService {
         return assignment;
     }
 
-    private record AvailabilityUpdate(
+    public record AvailabilityPublicationPlan(
+            List<AvailabilityRule> rules,
+            List<AvailabilityUpdate> updates) {
+    }
+
+    public record AvailabilityUpdate(
             AvailabilityRule rule,
             String assignmentId,
             String currentCellType,
