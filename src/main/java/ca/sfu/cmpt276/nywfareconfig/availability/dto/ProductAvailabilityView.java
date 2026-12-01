@@ -13,6 +13,7 @@ public class ProductAvailabilityView {
     private final String routeCode;
     private final List<String> productCodes;
     private final Map<String, String> productNames;
+    private final Map<String, Boolean> baseAvailability;
     private final Map<String, Boolean> effectiveAvailability;
     private final Map<String, String> statusReasons;
     private final Map<String, String> conditionSummaries;
@@ -31,6 +32,7 @@ public class ProductAvailabilityView {
                                    String routeCode,
                                    List<String> productCodes,
                                    Map<String, String> productNames,
+                                   Map<String, Boolean> baseAvailability,
                                    Map<String, Boolean> effectiveAvailability,
                                    Map<String, String> statusReasons,
                                    Map<String, String> conditionSummaries,
@@ -48,6 +50,7 @@ public class ProductAvailabilityView {
         this.routeCode = routeCode;
         this.productCodes = List.copyOf(productCodes);
         this.productNames = Collections.unmodifiableMap(new LinkedHashMap<>(productNames));
+        this.baseAvailability = Collections.unmodifiableMap(new LinkedHashMap<>(baseAvailability));
         this.effectiveAvailability = Collections.unmodifiableMap(new LinkedHashMap<>(effectiveAvailability));
         this.statusReasons = Collections.unmodifiableMap(new LinkedHashMap<>(statusReasons));
         this.conditionSummaries = Collections.unmodifiableMap(new LinkedHashMap<>(conditionSummaries));
@@ -69,6 +72,10 @@ public class ProductAvailabilityView {
 
     public String getProductDisplayName(String productCode) {
         return productNames.getOrDefault(productCode, productCode);
+    }
+
+    public boolean isProductBaseAvailable(String productCode) {
+        return Boolean.TRUE.equals(baseAvailability.get(productCode));
     }
 
     public boolean isProductAvailable(String productCode) {

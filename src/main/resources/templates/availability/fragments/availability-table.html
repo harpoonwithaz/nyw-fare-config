@@ -17,6 +17,7 @@
       <tbody>
         <tr th:each="prod : ${availabilityView.productCodes}"
             th:attr="data-product=${prod},
+                     data-base-available=${availabilityView.isProductBaseAvailable(prod)},
                      data-phased-out=${availabilityView.isProductPhasedOut(prod)},
                      data-condition-type=${availabilityView.getConditionType(prod)},
                      data-days=${availabilityView.getConditionDays(prod)},
@@ -41,7 +42,7 @@
                        th:id="'toggle-' + ${prod}"
                        th:attr="data-product=${prod}"
                        th:checked="${availabilityView.isProductAvailable(prod)}"
-                       th:disabled="${!isClientServices and availabilityView.isProductPhasedOut(prod)}">
+                       th:disabled="${availabilityView.isProductPhasedOut(prod)}">
                 <label class="form-check-label status-label fw-medium"
                        th:for="'toggle-' + ${prod}"
                        th:text="${availabilityView.isProductPhasedOut(prod) ? 'Phased Out' : (availabilityView.isProductAvailable(prod) ? 'Available' : 'Unavailable')}">
