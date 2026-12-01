@@ -813,6 +813,3 @@ class PublishingServiceTest {
         verify(farePublicationService).commitPublishedDrafts(drafts);
     }
 }
-
-
-

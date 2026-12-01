@@ -470,4 +470,3 @@ public class ValidationService {
                 List.copyOf(discrepancies));
     }
 }
-

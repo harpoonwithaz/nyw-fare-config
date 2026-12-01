@@ -14,9 +14,9 @@ import ca.sfu.cmpt276.nywfareconfig.fare.model.GridMode;
 @Service
 public class CaracalFareBaselineProvider implements FareBaselineProvider {
 
-    
 
-    
+
+
 
     private final CaracalApiClient caracalApiClient;
 
@@ -103,5 +103,3 @@ public class CaracalFareBaselineProvider implements FareBaselineProvider {
         return matches.get(0).code();
     }
 }
-
-

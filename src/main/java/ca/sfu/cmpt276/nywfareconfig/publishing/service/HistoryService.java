@@ -9,7 +9,7 @@ import ca.sfu.cmpt276.nywfareconfig.caracal.CaracalApiClient;
 @Service
 public class HistoryService {
     private final CaracalApiClient caracalApiClient;
-    
+
     public HistoryService(CaracalApiClient caracalApiClient) {
         this.caracalApiClient = caracalApiClient;
     }

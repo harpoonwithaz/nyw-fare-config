@@ -22,7 +22,7 @@ import tools.jackson.databind.JsonNode;
 @Service
 public class FarePublicationService {
 
-    
+
 
     private final FareDraftService fareDraftService;
     private final FareService fareService;

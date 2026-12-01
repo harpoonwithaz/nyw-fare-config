@@ -237,5 +237,3 @@ class HttpCaracalApiClientTest {
         server.verify();
     }
 }
-
-

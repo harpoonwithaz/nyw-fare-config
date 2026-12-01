@@ -18,7 +18,7 @@ import tools.jackson.databind.JsonNode;
 @Service
 public class PublishingService {
 
-    
+
 
     private final CaracalApiClient caracalApiClient;
     private final FarePublicationService farePublicationService;
@@ -174,5 +174,3 @@ public class PublishingService {
         return ids;
     }
 }
-
-

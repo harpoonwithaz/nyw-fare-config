@@ -19,7 +19,7 @@ import ca.sfu.cmpt276.nywfareconfig.tenant.model.Tenant;
 @Service
 public class AvailabilityPublicationService {
 
-    
+
 
     private final AvailabilityRuleRepository availabilityRuleRepository;
     private final CaracalApiClient caracalApiClient;
