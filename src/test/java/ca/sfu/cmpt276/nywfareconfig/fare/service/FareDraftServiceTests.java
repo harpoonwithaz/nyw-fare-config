@@ -47,11 +47,13 @@ class FareDraftServiceTests {
 
     private FareDraftService fareDraftService;
     private Tenant nywTenant;
+    private Tenant metraTenant;
 
     @BeforeEach
     void setUp() {
         fareDraftService = new FareDraftService(fareDraftRepository, fareService, actorService, new ConfigurationChangeTracker());
         nywTenant = new Tenant("NYW_SANDBOX", "NY Waterway", "USD", "en-US", GridMode.OD, true, List.of());
+        metraTenant = new Tenant("METRA", "Metra", "USD", "en-US", GridMode.ZONAL, true, List.of());
         lenient().when(actorService.currentActorHeader()).thenReturn("operator:operator@nyw.com");
     }
 
@@ -304,5 +306,53 @@ class FareDraftServiceTests {
         assertEquals(1, savedCount);
         verify(fareService, never()).resolvePricingTimestamp(any(), any(), any());
         verify(fareService).getBaselineFareRule(nywTenant, "EDGEWTR", "MIDTOWN", "ADULT_ONEWAY");
+    }
+
+    @Test
+    void stageChangesCreatesZonalTierDraftWithNormalizedCodeAndPrice() {
+        when(fareDraftRepository.findByTenantCodeAndDraftStatus("METRA", DraftStatus.PENDING))
+                .thenReturn(List.of());
+        FareRule baseline = FareRule.zonal(
+                "METRA", "ZONE_A", "ZONE_B", "ONEWAY",
+                "ZONE_RATE", "TIER_A", new BigDecimal("4.00"), FareStatus.ACTIVE);
+        when(fareService.getBaselineZonalFareRules(
+                "METRA", "ONEWAY", null, FareService.DEFAULT_FARE_CLASS))
+                .thenReturn(List.of(baseline));
+
+        FareChangeRequest request = new FareChangeRequest(
+                "METRA", GridMode.ZONAL, "ZONE_A", "ZONE_B", "ONEWAY",
+                new BigDecimal("6.755"), FareStatus.ACTIVE, FareAction.TIER_CREATE, "tier_d");
+
+        int savedCount = fareDraftService.stageChanges(metraTenant, List.of(request));
+
+        assertEquals(1, savedCount);
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<FareDraft>> saveCaptor = ArgumentCaptor.forClass(List.class);
+        verify(fareDraftRepository).saveAll(saveCaptor.capture());
+        FareDraft saved = saveCaptor.getValue().get(0);
+        assertEquals("TIER_D", saved.getTierCode());
+        assertEquals(new BigDecimal("6.76"), saved.getDraftPrice());
+        assertEquals(new BigDecimal("4.00"), saved.getOriginalPrice());
+        assertEquals(FareAction.TIER_CREATE, saved.getActionType());
+    }
+
+    @Test
+    void stageChangesRejectsDuplicateZonalTierCode() {
+        when(fareDraftRepository.findByTenantCodeAndDraftStatus("METRA", DraftStatus.PENDING))
+                .thenReturn(List.of());
+        FareRule baseline = FareRule.zonal(
+                "METRA", "ZONE_A", "ZONE_B", "ONEWAY",
+                "ZONE_RATE", "TIER_D", new BigDecimal("4.00"), FareStatus.ACTIVE);
+        when(fareService.getBaselineZonalFareRules(
+                "METRA", "ONEWAY", null, FareService.DEFAULT_FARE_CLASS))
+                .thenReturn(List.of(baseline));
+
+        FareChangeRequest request = new FareChangeRequest(
+                "METRA", GridMode.ZONAL, "ZONE_A", "ZONE_B", "ONEWAY",
+                new BigDecimal("6.00"), FareStatus.ACTIVE, FareAction.TIER_CREATE, "TIER_D");
+
+        assertThrows(IllegalArgumentException.class,
+                () -> fareDraftService.stageChanges(metraTenant, List.of(request)));
+        verify(fareDraftRepository, never()).saveAll(anyList());
     }
 }

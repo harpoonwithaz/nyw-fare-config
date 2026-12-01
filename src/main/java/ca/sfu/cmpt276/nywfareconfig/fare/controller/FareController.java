@@ -20,11 +20,12 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
 
 import ca.sfu.cmpt276.nywfareconfig.caracal.exception.CaracalApiException;
-import ca.sfu.cmpt276.nywfareconfig.fare.dto.FareDraftBatchRequest;
+import ca.sfu.cmpt276.nywfareconfig.fare.dto.*;
 import ca.sfu.cmpt276.nywfareconfig.fare.service.FareDraftService;
 import ca.sfu.cmpt276.nywfareconfig.fare.service.FareService;
 import ca.sfu.cmpt276.nywfareconfig.tenant.model.Tenant;
 import ca.sfu.cmpt276.nywfareconfig.tenant.model.TenantContext;
+import ca.sfu.cmpt276.nywfareconfig.fare.model.GridMode;
 import jakarta.validation.Valid;
 
 @Controller
@@ -87,8 +88,20 @@ public class FareController {
             String activePricingDate = tenantContext.getSelectedDate();
             if (activeFilter != null && !activeFilter.isBlank()) {
                 try {
-                    model.addAttribute("gridView",
-                            fareService.buildGrid(currentTenant, activeFilter, activePricingDate));
+                    if (currentTenant.getGridMode() == GridMode.ZONAL) {
+                        ZonalPageView zonalPage = fareService.loadZonalPageView(
+                                currentTenant, activeFilter, activePricingDate);
+                        model.addAttribute("gridView", zonalPage.gridView());
+                        model.addAttribute("stationZoneMappings", zonalPage.stationZoneMappings());
+                        model.addAttribute("stationZoneGroups", zonalPage.stationZoneGroups());
+                        if (zonalPage.stationZoneMappingErrorMessage() != null) {
+                            model.addAttribute("stationZoneMappingErrorMessage",
+                                    zonalPage.stationZoneMappingErrorMessage());
+                        }
+                    } else {
+                        model.addAttribute("gridView",
+                                fareService.buildGrid(currentTenant, activeFilter, activePricingDate));
+                    }
                 } catch (CaracalApiException ex) {
                     log.warn("Unable to build grid from Caracal API: {}", ex.getMessage(), ex);
                     model.addAttribute("caracalGridErrorMessage", ex.getMessage());
@@ -136,6 +149,7 @@ public class FareController {
                     .body(Map.of("error", ex.getMessage()));
         }
     }
+
 
     /**
      * Returns HTTP 400 with the first Bean Validation error message when a payload is invalid.

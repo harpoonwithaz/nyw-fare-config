@@ -1,24 +1,11 @@
 package ca.sfu.cmpt276.nywfareconfig.fare.service;
 
+import java.util.*;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.time.LocalDate;
-import java.time.LocalTime;
-import java.time.OffsetDateTime;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
+import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
-import java.util.TreeSet;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,10 +17,7 @@ import ca.sfu.cmpt276.nywfareconfig.caracal.dto.CaracalCatalogDtos.RateTableGetR
 import ca.sfu.cmpt276.nywfareconfig.caracal.dto.CaracalSimulationDtos;
 import ca.sfu.cmpt276.nywfareconfig.caracal.dto.CaracalSimulationDtos.PriceSimulateRequest;
 import ca.sfu.cmpt276.nywfareconfig.caracal.dto.CaracalZonalDtos;
-import ca.sfu.cmpt276.nywfareconfig.fare.dto.CatalogOption;
-import ca.sfu.cmpt276.nywfareconfig.fare.dto.FareGrid;
-import ca.sfu.cmpt276.nywfareconfig.fare.dto.FareRule;
-import ca.sfu.cmpt276.nywfareconfig.fare.dto.FareStatus;
+import ca.sfu.cmpt276.nywfareconfig.fare.dto.*;
 import ca.sfu.cmpt276.nywfareconfig.fare.model.DraftStatus;
 import ca.sfu.cmpt276.nywfareconfig.fare.model.FareCell;
 import ca.sfu.cmpt276.nywfareconfig.fare.model.FareDraft;
@@ -240,9 +224,60 @@ public class FareService {
 
         String normalizedFilter = normalizeCode(filterValue);
         if (tenant.getGridMode() == GridMode.ZONAL) {
-            return buildZonalGrid(tenant, normalizedFilter, at, normalizeFareClass(fareClass));
+            return buildZonalGrid(
+                    tenant,
+                    normalizedFilter,
+                    at,
+                    normalizeFareClass(fareClass),
+                    new RequestHydrationContext());
         }
         return buildOdGrid(tenant, normalizedFilter, at);
+    }
+
+    /**
+     * Hydrates the complete Zonal page view (matrix grid, rate tier summaries, and
+     * station-to-zone mappings) using a single request-scoped hydration context.
+     */
+    public ZonalPageView loadZonalPageView(Tenant tenant, String activeProduct, String pricingDate) {
+        return loadZonalPageView(tenant, activeProduct, pricingDate, DEFAULT_FARE_CLASS);
+    }
+
+    public ZonalPageView loadZonalPageView(
+            Tenant tenant,
+            String activeProduct,
+            String pricingDate,
+            String fareClass) {
+        if (tenant == null || isBlank(tenant.getCode())) {
+            return new ZonalPageView(null, List.of(), Map.of(), null);
+        }
+
+        String normalizedTenant = normalizeCode(tenant.getCode());
+        RequestHydrationContext context = new RequestHydrationContext();
+
+        FareGrid gridView = null;
+        if (!isBlank(activeProduct)) {
+            normalizePricingDate(pricingDate);
+            gridView = buildZonalGrid(
+                    tenant,
+                    normalizeCode(activeProduct),
+                    pricingDate,
+                    normalizeFareClass(fareClass),
+                    context);
+        }
+
+        try {
+            List<StationZoneMappingView> mappings = getStationZoneMappings(normalizedTenant, context);
+            Map<CatalogOption, List<StationZoneMappingView>> groups =
+                    groupStationZoneMappings(normalizedTenant, mappings, context);
+            return new ZonalPageView(gridView, mappings, groups, null);
+        } catch (RuntimeException ex) {
+            log.warn("Failed to load station-to-zone mappings for tenant {}: {}",
+                    normalizedTenant, ex.getMessage());
+            String errorMessage = !isBlank(ex.getMessage())
+                    ? ex.getMessage()
+                    : "Unable to load station-to-zone mappings.";
+            return new ZonalPageView(gridView, List.of(), Map.of(), errorMessage);
+        }
     }
 
     /**
@@ -295,20 +330,26 @@ public class FareService {
      * - Rows: Origin Zones
      * - Columns: Destination Zones
      */
-    private FareGrid buildZonalGrid(Tenant tenant, String productCode, String at, String fareClass) {
+    private FareGrid buildZonalGrid(
+            Tenant tenant,
+            String productCode,
+            String at,
+            String fareClass,
+            RequestHydrationContext context) {
         String normalizedTenant = normalizeCode(tenant.getCode());
         String normalizedProduct = normalizeCode(productCode);
         String normalizedFareClass = normalizeFareClass(fareClass);
 
-        List<CatalogOption> zones = getZones(normalizedTenant);
+        List<CatalogOption> zones = context.getZones(caracalApiClient, normalizedTenant);
         if (zones.isEmpty()) {
             return new FareGrid(List.of(), List.of(), List.of());
         }
 
-        String formattedAt = resolveZonalPricingTimestamp(normalizedTenant, at);
-        Map<String, FareRule> ruleMap = indexRulesByCoordinates(
-                getZonalFareRulesWithFormattedAt(
-                        normalizedTenant, normalizedProduct, zones, normalizedFareClass, formattedAt));
+        String formattedAt = context.resolveZonalPricingTimestamp(caracalApiClient, normalizedTenant, at);
+        List<FareRule> rules = getZonalFareRulesWithFormattedAt(
+                normalizedTenant, normalizedProduct, zones, normalizedFareClass, formattedAt);
+        Map<String, FareRule> ruleMap = indexRulesByCoordinates(rules);
+        List<RateTierSummary> rateTiers = summarizeRateTiers(rules);
 
         List<List<FareCell>> rows = new ArrayList<>();
 
@@ -321,7 +362,42 @@ public class FareService {
             rows.add(rowCells);
         }
 
-        return new FareGrid(zones, zones, rows);
+        return new FareGrid(zones, zones, rows, rateTiers);
+    }
+
+    /*
+     * Aggregates active zonal FareRules by tierCode into sorted RateTierSummary records.
+     */
+    public List<RateTierSummary> summarizeRateTiers(List<FareRule> rules) {
+        if (rules == null || rules.isEmpty()) {
+            return List.of();
+        }
+
+        Map<String, List<FareRule>> rulesByTier = new TreeMap<>();
+        for (FareRule rule : rules) {
+            if (rule == null
+                    || rule.getStatus() != FareStatus.ACTIVE
+                    || rule.getPrice() == null
+                    || isBlank(rule.getTierCode())) {
+                continue;
+            }
+            String normalizedTierCode = normalizeCode(rule.getTierCode());
+            rulesByTier.computeIfAbsent(normalizedTierCode, key -> new ArrayList<>()).add(rule);
+        }
+
+        if (rulesByTier.isEmpty()) {
+            return List.of();
+        }
+
+        List<RateTierSummary> summaries = new ArrayList<>(rulesByTier.size());
+        for (Map.Entry<String, List<FareRule>> entry : rulesByTier.entrySet()) {
+            List<FareRule> tierRules = entry.getValue();
+            BigDecimal tierPrice = tierRules.get(0).getPrice().setScale(2, RoundingMode.HALF_UP);
+            boolean hasPendingDraft = tierRules.stream().anyMatch(FareRule::isHasPendingDraft);
+            summaries.add(RateTierSummary.of(entry.getKey(), tierPrice, tierRules.size(), hasPendingDraft));
+        }
+
+        return summaries;
     }
 
     /**
@@ -503,6 +579,95 @@ public class FareService {
                 normalizedTenant, normalizedProduct, zones, normalizedFareClass, formattedAt);
     }
 
+    public record ZonePair(String originZone, String destZone) {
+    }
+
+    /**
+     * Batch-resolves baseline Zonal FareRules for a targeted subset of (originZone, destZone)
+     * coordinates, resolving the tenant pricing timestamp at most once at the batch boundary.
+     * Returns a map keyed by {@code ORIGIN::DEST::PRODUCT}.
+     */
+    public Map<String, FareRule> getBaselineZonalFareRulesForCoordinates(
+            Tenant tenant,
+            String productCode,
+            Collection<ZonePair> coordinates,
+            String at) {
+        return getBaselineZonalFareRulesForCoordinates(
+                tenant, productCode, coordinates, at, DEFAULT_FARE_CLASS);
+    }
+
+    public Map<String, FareRule> getBaselineZonalFareRulesForCoordinates(
+            Tenant tenant,
+            String productCode,
+            Collection<ZonePair> coordinates,
+            String at,
+            String fareClass) {
+        if (tenant == null || isBlank(tenant.getCode()) || isBlank(productCode)
+                || coordinates == null || coordinates.isEmpty()) {
+            return Map.of();
+        }
+
+        String normalizedTenant = normalizeCode(tenant.getCode());
+        String normalizedProduct = normalizeCode(productCode);
+        String normalizedFareClass = normalizeFareClass(fareClass);
+
+        Set<ZonePair> uniquePairs = new LinkedHashSet<>();
+        for (ZonePair pair : coordinates) {
+            if (pair == null || isBlank(pair.originZone()) || isBlank(pair.destZone())) {
+                continue;
+            }
+            uniquePairs.add(new ZonePair(
+                    normalizeCode(pair.originZone()),
+                    normalizeCode(pair.destZone())));
+        }
+
+        if (uniquePairs.isEmpty()) {
+            return Map.of();
+        }
+
+        String formattedAt = resolveZonalPricingTimestamp(normalizedTenant, at);
+        Map<String, FareRule> rulesByCoord = new LinkedHashMap<>();
+        boolean conditionMismatch = false;
+
+        for (ZonePair pair : uniquePairs) {
+            if (conditionMismatch) {
+                FareRule notSoldRule = FareRule.zonal(
+                        normalizedTenant,
+                        pair.originZone(),
+                        pair.destZone(),
+                        normalizedProduct,
+                        null,
+                        null,
+                        null,
+                        FareStatus.NOT_SOLD);
+                rulesByCoord.put(
+                        coordinateKey(pair.originZone(), pair.destZone(), normalizedProduct),
+                        notSoldRule);
+                continue;
+            }
+
+            Optional<SimulatedFareResult> simOpt = simulateZonalCell(
+                    normalizedTenant,
+                    pair.originZone(),
+                    pair.destZone(),
+                    normalizedProduct,
+                    normalizedFareClass,
+                    formattedAt);
+            if (simOpt.isPresent()) {
+                SimulatedFareResult sim = simOpt.get();
+                FareRule rule = sim.rule();
+                rulesByCoord.put(
+                        coordinateKey(rule.getOriginIdentifier(), rule.getDestIdentifier(), rule.getProductCode()),
+                        rule);
+                if (sim.conditionMismatch()) {
+                    conditionMismatch = true;
+                }
+            }
+        }
+
+        return rulesByCoord;
+    }
+
     private List<FareRule> getBaselineZonalFareRulesWithFormattedAt(
             String normalizedTenant,
             String normalizedProduct,
@@ -514,17 +679,37 @@ public class FareService {
         }
 
         List<FareRule> rules = new ArrayList<>();
+        boolean conditionMismatch = false;
 
         for (CatalogOption originZone : zones) {
             for (CatalogOption destZone : zones) {
-                simulateZonalFareRuleWithFormattedAt(
+                if (conditionMismatch) {
+                    rules.add(FareRule.zonal(
+                            normalizedTenant,
+                            originZone.code(),
+                            destZone.code(),
+                            normalizedProduct,
+                            null,
+                            null,
+                            null,
+                            FareStatus.NOT_SOLD));
+                    continue;
+                }
+
+                Optional<SimulatedFareResult> simOpt = simulateZonalCell(
                         normalizedTenant,
                         originZone.code(),
                         destZone.code(),
                         normalizedProduct,
                         normalizedFareClass,
-                        formattedAt)
-                        .ifPresent(rules::add);
+                        formattedAt);
+                if (simOpt.isPresent()) {
+                    SimulatedFareResult sim = simOpt.get();
+                    rules.add(sim.rule());
+                    if (sim.conditionMismatch()) {
+                        conditionMismatch = true;
+                    }
+                }
             }
         }
 
@@ -576,6 +761,113 @@ public class FareService {
         return toCatalogOptions(caracalApiClient.fetchFareClasses(normalizeCode(tenantCode)));
     }
 
+    /**
+     * Hydrates read-only station-to-zone mappings by joining live Caracal sites
+     * with zone bindings and zone display labels, sorted alphabetically by station name.
+     */
+    public List<StationZoneMappingView> getStationZoneMappings(String tenantCode) {
+        return getStationZoneMappings(tenantCode, new RequestHydrationContext());
+    }
+
+    private List<StationZoneMappingView> getStationZoneMappings(
+            String tenantCode,
+            RequestHydrationContext context) {
+        if (isBlank(tenantCode)) {
+            return List.of();
+        }
+
+        String normalizedTenant = normalizeCode(tenantCode);
+        List<CaracalCatalogDtos.SiteSummary> sites = context.getSites(caracalApiClient, normalizedTenant);
+        if (sites.isEmpty()) {
+            return List.of();
+        }
+
+        Map<String, String> zoneCodeBySite = new HashMap<>();
+        List<CaracalZonalDtos.SiteDimensionBinding> bindings =
+                caracalApiClient.fetchStationZoneBindings(normalizedTenant);
+        if (bindings != null) {
+            for (CaracalZonalDtos.SiteDimensionBinding binding : bindings) {
+                if (binding == null || isBlank(binding.siteCode()) || isBlank(binding.valueKey())) {
+                    continue;
+                }
+                if (!isBlank(binding.dimensionKey()) && !"ORIGIN_ZONE".equalsIgnoreCase(binding.dimensionKey().trim())) {
+                    continue;
+                }
+                zoneCodeBySite.put(normalizeCode(binding.siteCode()), normalizeCode(binding.valueKey()));
+            }
+        }
+
+        Map<String, String> zoneNameByCode = new HashMap<>();
+        for (CatalogOption zone : context.getZones(caracalApiClient, normalizedTenant)) {
+            zoneNameByCode.put(zone.code(), zone.displayName());
+        }
+
+        List<StationZoneMappingView> mappings = new ArrayList<>();
+        for (CaracalCatalogDtos.SiteSummary site : sites) {
+            if (site == null || isBlank(site.siteCode())) {
+                continue;
+            }
+            String siteCode = normalizeCode(site.siteCode());
+            String stationName = isBlank(site.name()) ? siteCode : site.name().trim();
+            String zoneCode = zoneCodeBySite.get(siteCode);
+            String zoneDisplayName = zoneCode != null
+                    ? zoneNameByCode.getOrDefault(zoneCode, zoneCode)
+                    : "Unassigned";
+
+            mappings.add(new StationZoneMappingView(siteCode, stationName, zoneCode, zoneDisplayName));
+        }
+
+        mappings.sort(Comparator
+                .comparing(StationZoneMappingView::stationName, String.CASE_INSENSITIVE_ORDER)
+                .thenComparing(StationZoneMappingView::siteCode));
+        return mappings;
+    }
+
+    /**
+     * Groups hydrated station mappings in zone order (e.g., Zone A - Zone J) for
+     * pure-Thymeleaf accordion rendering, appending an Unassigned group only if needed.
+     */
+    public Map<CatalogOption, List<StationZoneMappingView>> groupStationZoneMappings(
+            String tenantCode,
+            List<StationZoneMappingView> mappings) {
+        return groupStationZoneMappings(tenantCode, mappings, new RequestHydrationContext());
+    }
+
+    private Map<CatalogOption, List<StationZoneMappingView>> groupStationZoneMappings(
+            String tenantCode,
+            List<StationZoneMappingView> mappings,
+            RequestHydrationContext context) {
+        if (isBlank(tenantCode) || mappings == null || mappings.isEmpty()) {
+            return Map.of();
+        }
+
+        String normalizedTenant = normalizeCode(tenantCode);
+        Map<String, CatalogOption> zoneOptionsByCode = new LinkedHashMap<>();
+        Map<CatalogOption, List<StationZoneMappingView>> grouped = new LinkedHashMap<>();
+        for (CatalogOption zone : context.getZones(caracalApiClient, normalizedTenant)) {
+            zoneOptionsByCode.put(zone.code(), zone);
+            grouped.put(zone, new ArrayList<>());
+        }
+
+        List<StationZoneMappingView> unassigned = new ArrayList<>();
+        for (StationZoneMappingView mapping : mappings) {
+            if (isBlank(mapping.zoneCode())) {
+                unassigned.add(mapping);
+                continue;
+            }
+            CatalogOption zoneOption = zoneOptionsByCode.computeIfAbsent(
+                    mapping.zoneCode(),
+                    code -> new CatalogOption(code, mapping.zoneDisplayName()));
+            grouped.computeIfAbsent(zoneOption, key -> new ArrayList<>()).add(mapping);
+        }
+
+        if (!unassigned.isEmpty()) {
+            grouped.put(new CatalogOption("UNASSIGNED", "Unassigned"), unassigned);
+        }
+
+        return grouped;
+    }
+
     // =========================================================================
     // CARACAL API CLIENT HELPERS
     // =========================================================================
@@ -616,7 +908,7 @@ public class FareService {
         return sites;
     }
 
-    private List<CatalogOption> toCatalogOptions(List<CaracalZonalDtos.DimensionValueSummary> values) {
+    private static List<CatalogOption> toCatalogOptions(List<CaracalZonalDtos.DimensionValueSummary> values) {
         if (values == null || values.isEmpty()) {
             return List.of();
         }
@@ -688,6 +980,23 @@ public class FareService {
             String normalizedProduct,
             String normalizedFareClass,
             String formattedAt) {
+        return simulateZonalCell(
+                normalizedTenant,
+                normalizedOriginZone,
+                normalizedDestZone,
+                normalizedProduct,
+                normalizedFareClass,
+                formattedAt)
+                .map(SimulatedFareResult::rule);
+    }
+
+    private Optional<SimulatedFareResult> simulateZonalCell(
+            String normalizedTenant,
+            String normalizedOriginZone,
+            String normalizedDestZone,
+            String normalizedProduct,
+            String normalizedFareClass,
+            String formattedAt) {
         Map<String, String> dimensions = Map.of(
                 "ORIGIN_ZONE", normalizedOriginZone,
                 "DEST_ZONE", normalizedDestZone,
@@ -704,15 +1013,17 @@ public class FareService {
 
         return classifySimulationResult(
                 simulatedPrice, normalizedTenant, normalizedOriginZone, normalizedDestZone, normalizedProduct)
-                .map(result -> FareRule.zonal(
-                        normalizedTenant,
-                        normalizedOriginZone,
-                        normalizedDestZone,
-                        normalizedProduct,
-                        result.priceRuleSetName(),
-                        null,
-                        result.price(),
-                        result.status()));
+                .map(result -> new SimulatedFareResult(
+                        FareRule.zonal(
+                                normalizedTenant,
+                                normalizedOriginZone,
+                                normalizedDestZone,
+                                normalizedProduct,
+                                result.priceRuleSetName(),
+                                null,
+                                result.price(),
+                                result.status()),
+                        result.conditionMismatch()));
     }
 
     private Optional<ClassifiedSimulation> classifySimulationResult(
@@ -730,8 +1041,12 @@ public class FareService {
                     ? simulatedPrice.errorMessage().toLowerCase(Locale.ROOT)
                     : "";
 
-            if (msg.contains(NOT_SOLD) || msg.contains(CONDITION)) {
-                return Optional.of(new ClassifiedSimulation(null, null, FareStatus.NOT_SOLD));
+            if (msg.contains(CONDITION)) {
+                return Optional.of(new ClassifiedSimulation(null, null, FareStatus.NOT_SOLD, true));
+            }
+
+            if (msg.contains(NOT_SOLD)) {
+                return Optional.of(new ClassifiedSimulation(null, null, FareStatus.NOT_SOLD, false));
             }
 
             if (!msg.contains(NO_PRICE_RULE)) {
@@ -740,18 +1055,18 @@ public class FareService {
                         simulatedPrice.errorMessage());
             }
 
-            return Optional.of(new ClassifiedSimulation(null, null, FareStatus.NA));
+            return Optional.of(new ClassifiedSimulation(null, null, FareStatus.NA, false));
         }
 
         CaracalSimulationDtos.PricingDetail fare = simulatedPrice.response().pricing();
         if (fare.total() == null) {
             log.warn("Caracal returned null total for {} {}->{} ({}); treating as N/A.",
                     normalizedTenant, origin, dest, normalizedProduct);
-            return Optional.of(new ClassifiedSimulation(fare.priceRuleSetName(), null, FareStatus.NA));
+            return Optional.of(new ClassifiedSimulation(fare.priceRuleSetName(), null, FareStatus.NA, false));
         }
 
         BigDecimal total = fare.total().setScale(2, RoundingMode.HALF_UP);
-        return Optional.of(new ClassifiedSimulation(fare.priceRuleSetName(), total, FareStatus.ACTIVE));
+        return Optional.of(new ClassifiedSimulation(fare.priceRuleSetName(), total, FareStatus.ACTIVE, false));
     }
 
     // =========================================================================
@@ -834,7 +1149,7 @@ public class FareService {
         return ZoneOffset.UTC;
     }
 
-    private ZoneId findTenantZoneId(List<CaracalCatalogDtos.SiteSummary> sites) {
+    private static ZoneId findTenantZoneId(List<CaracalCatalogDtos.SiteSummary> sites) {
         if (sites == null) {
             return ZoneOffset.UTC;
         }
@@ -884,11 +1199,11 @@ public class FareService {
                 .format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
     }
 
-    private boolean isBlank(String value) {
+    private static boolean isBlank(String value) {
         return value == null || value.isBlank();
     }
 
-    private String normalizeCode(String value) {
+    private static String normalizeCode(String value) {
         return value == null ? null : value.trim().toUpperCase(Locale.ROOT);
     }
 
@@ -908,7 +1223,7 @@ public class FareService {
         return map;
     }
 
-    private String coordinateKey(String origin, String dest, String product) {
+    static String coordinateKey(String origin, String dest, String product) {
         return origin.trim().toUpperCase(Locale.ROOT)
                 + "::" + dest.trim().toUpperCase(Locale.ROOT)
                 + "::" + product.trim().toUpperCase(Locale.ROOT);
@@ -961,6 +1276,74 @@ public class FareService {
         rule.setHasPendingDraft(true);
     }
 
-    private record ClassifiedSimulation(String priceRuleSetName, BigDecimal price, FareStatus status) {
+    /**
+     * Ephemeral, request-scoped hydration state for a single Zonal request.
+     * Never store as a Spring bean field or share across requests.
+     */
+    static final class RequestHydrationContext {
+
+        private List<CaracalCatalogDtos.SiteSummary> sites;
+        private boolean sitesLoaded;
+        private ZoneId tenantZoneId;
+        private List<CatalogOption> zones;
+        private boolean zonesLoaded;
+
+        List<CaracalCatalogDtos.SiteSummary> getSites(
+                CaracalApiClient caracalApiClient,
+                String normalizedTenant) {
+            if (!sitesLoaded) {
+                List<CaracalCatalogDtos.SiteSummary> fetched = caracalApiClient.fetchSites(normalizedTenant);
+                sites = fetched != null ? fetched : List.of();
+                sitesLoaded = true;
+            }
+            return sites;
+        }
+
+        ZoneId getTenantZoneId(
+                CaracalApiClient caracalApiClient,
+                String normalizedTenant) {
+            if (tenantZoneId == null) {
+                tenantZoneId = findTenantZoneId(getSites(caracalApiClient, normalizedTenant));
+            }
+            return tenantZoneId;
+        }
+
+        String resolveZonalPricingTimestamp(
+                CaracalApiClient caracalApiClient,
+                String normalizedTenant,
+                String at) {
+            if (isBlank(at)) {
+                return null;
+            }
+            String trimmed = at.trim();
+            String offsetTimestamp = tryFormatOffsetDateTime(trimmed);
+            if (offsetTimestamp != null) {
+                return offsetTimestamp;
+            }
+
+            LocalDate date = parseLocalDate(trimmed, at);
+            ZoneId zone = getTenantZoneId(caracalApiClient, normalizedTenant);
+            return formatLocalDateAtZone(date, zone);
+        }
+
+        List<CatalogOption> getZones(
+                CaracalApiClient caracalApiClient,
+                String normalizedTenant) {
+            if (!zonesLoaded) {
+                zones = toCatalogOptions(caracalApiClient.fetchZones(normalizedTenant));
+                zonesLoaded = true;
+            }
+            return zones;
+        }
+    }
+
+    private record ClassifiedSimulation(
+            String priceRuleSetName,
+            BigDecimal price,
+            FareStatus status,
+            boolean conditionMismatch) {
+    }
+
+    private record SimulatedFareResult(FareRule rule, boolean conditionMismatch) {
     }
 }

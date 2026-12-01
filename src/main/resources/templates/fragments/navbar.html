@@ -33,7 +33,7 @@
           <select id="globalTenantSelect" name="tenant" class="form-select form-select-sm" style="min-width: 200px;"
             onchange="this.form.submit()">
             <option value="" th:selected="${tenantContext.selectedTenant == null}">Select Tenant</option>
-            <option th:each="tenant : ${availableTenants}" th:value="${tenant.code}" th:text="${tenant.displayName}"
+            <option th:each="tenant : ${availableTenants}" th:value="${tenant.code}" th:text="${tenant.code}"
               th:selected="${tenantContext.selectedTenant != null and tenantContext.selectedTenant.code == tenant.code}">
             </option>
           </select>
