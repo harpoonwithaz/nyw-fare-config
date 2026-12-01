@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import java.util.List;
+import ca.sfu.cmpt276.nywfareconfig.publishing.service.FarePublicationService.FarePublicationPlan;
+import ca.sfu.cmpt276.nywfareconfig.publishing.service.AvailabilityPublicationService.AvailabilityPublicationPlan;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -45,13 +47,22 @@ class PublishingServiceTest {
 
         tenant = mock(Tenant.class);
         when(tenant.getCode()).thenReturn(TENANT);
+        when(tenant.isSandbox()).thenAnswer(
+                invocation -> TENANT.equals(tenant.getCode()));
+        when(tenant.isOdMode()).thenReturn(true);
 
         drafts = List.of(mock(FareDraft.class));
 
-        when(farePublicationService.applyPendingFareChanges(tenant))
+        when(farePublicationService.prepareFareChanges(tenant))
+                .thenReturn(new FarePublicationPlan(drafts, List.of()));
+
+        when(availabilityPublicationService.prepareAvailabilityChanges(tenant))
+                .thenReturn(new AvailabilityPublicationPlan(List.of(), List.of()));
+
+        when(farePublicationService.applyPreparedFareChanges(eq(tenant), any(FarePublicationPlan.class)))
                 .thenReturn(drafts);
 
-        when(availabilityPublicationService.applyPendingAvailabilityChanges(tenant))
+        when(availabilityPublicationService.applyPreparedAvailabilityChanges(any(AvailabilityPublicationPlan.class)))
                 .thenReturn(List.of());
 
         publishingService = new PublishingService(
@@ -144,7 +155,7 @@ class PublishingServiceTest {
                 .fetchPublicationHistory(TENANT);
 
         order.verify(farePublicationService)
-                .applyPendingFareChanges(tenant);
+                .applyPreparedFareChanges(eq(tenant), any(FarePublicationPlan.class));
 
         order.verify(caracalApiClient)
                 .publishCatalog(TENANT);
@@ -162,7 +173,11 @@ class PublishingServiceTest {
         when(caracalApiClient.fetchPublicationHistory(TENANT))
                 .thenReturn(emptyHistory());
 
-        when(farePublicationService.applyPendingFareChanges(tenant))
+        when(farePublicationService.prepareFareChanges(tenant))
+                .thenReturn(new FarePublicationPlan(List.of(), List.of()));
+
+        when(farePublicationService.applyPreparedFareChanges(
+                eq(tenant), any(FarePublicationPlan.class)))
                 .thenReturn(List.of());
 
         IllegalStateException exception = assertThrows(
@@ -187,7 +202,7 @@ class PublishingServiceTest {
         when(caracalApiClient.fetchPublicationHistory(TENANT))
                 .thenReturn(emptyHistory());
 
-        when(farePublicationService.applyPendingFareChanges(tenant))
+        when(farePublicationService.applyPreparedFareChanges(eq(tenant), any(FarePublicationPlan.class)))
                 .thenThrow(new IllegalStateException("Fare update failed"));
 
         assertThrows(
@@ -381,32 +396,30 @@ class PublishingServiceTest {
     }
 
     @Test
-    void uncertainPublicationOutcomeBlocksRetry() {
+    void publicationCanBeRetriedAfterTimeout() {
 
         when(caracalApiClient.fetchPublicationHistory(TENANT))
-                .thenReturn(emptyHistory());
+                .thenReturn(
+                        emptyHistory(),
+                        emptyHistory(),
+                        historyWithPublication("new-1"));
 
         when(caracalApiClient.publishCatalog(TENANT))
-                .thenThrow(new RuntimeException("Connection timed out"));
+                .thenThrow(new RuntimeException("Connection timed out"))
+                .thenReturn(publicationResponse("new-1"));
 
-        assertThrows(
-                RuntimeException.class,
-                () -> publishingService.publish(tenant)
-        );
-
-        IllegalStateException exception = assertThrows(
-                IllegalStateException.class,
-                () -> publishingService.publish(tenant)
-        );
-
-        assertTrue(
-                exception.getMessage().contains("outcome is uncertain")
-        );
-
-        verify(caracalApiClient, times(1)).publishCatalog(TENANT);
+        assertThrows(RuntimeException.class,
+                () -> publishingService.publish(tenant));
 
         verify(farePublicationService, never())
                 .commitPublishedDrafts(anyList());
+
+        assertEquals("new-1",
+                publishingService.publish(tenant).path("id").asText());
+
+        verify(caracalApiClient, times(2)).publishCatalog(TENANT);
+        verify(caracalApiClient, times(3)).fetchPublicationHistory(TENANT);
+        verify(farePublicationService).commitPublishedDrafts(drafts);
     }
 
     @Test
@@ -416,7 +429,11 @@ class PublishingServiceTest {
 
         publishingService.publish(tenant);
 
-        when(farePublicationService.applyPendingFareChanges(tenant))
+        when(farePublicationService.prepareFareChanges(tenant))
+                .thenReturn(new FarePublicationPlan(List.of(), List.of()));
+
+        when(farePublicationService.applyPreparedFareChanges(
+                eq(tenant), any(FarePublicationPlan.class)))
                 .thenReturn(List.of());
 
         assertThrows(
@@ -449,7 +466,12 @@ class PublishingServiceTest {
 
         List<FareDraft> newDrafts = List.of(mock(FareDraft.class));
 
-        when(farePublicationService.applyPendingFareChanges(tenant))
+        when(farePublicationService.prepareFareChanges(tenant))
+                .thenReturn(
+                        new FarePublicationPlan(drafts, List.of()),
+                        new FarePublicationPlan(newDrafts, List.of()));
+
+        when(farePublicationService.applyPreparedFareChanges(eq(tenant), any(FarePublicationPlan.class)))
                 .thenReturn(drafts, newDrafts);
 
         assertEquals(
@@ -476,7 +498,7 @@ class PublishingServiceTest {
         CountDownLatch started = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
 
-        when(farePublicationService.applyPendingFareChanges(tenant))
+        when(farePublicationService.applyPreparedFareChanges(eq(tenant), any(FarePublicationPlan.class)))
                 .thenAnswer(invocation -> {
 
                     started.countDown();
@@ -526,29 +548,34 @@ class PublishingServiceTest {
     }
 
     @Test
-    void failedDraftCommitBlocksAutomaticRetry() {
+    void failedDraftCommitAllowsVerifiedRetry() {
 
-        mockSuccessfulPublication();
+        when(caracalApiClient.fetchPublicationHistory(TENANT))
+                .thenReturn(
+                        emptyHistory(),
+                        historyWithPublication("new-1"),
+                        historyWithPublication("new-1"),
+                        historyWithPublication("new-2"));
+
+        when(caracalApiClient.publishCatalog(TENANT))
+                .thenReturn(
+                        publicationResponse("new-1"),
+                        publicationResponse("new-2"));
 
         doThrow(new IllegalStateException("Draft changed"))
+                .doNothing()
                 .when(farePublicationService)
                 .commitPublishedDrafts(drafts);
 
-        assertThrows(
-                IllegalStateException.class,
-                () -> publishingService.publish(tenant)
-        );
+        assertThrows(IllegalStateException.class,
+                () -> publishingService.publish(tenant));
 
-        IllegalStateException exception = assertThrows(
-                IllegalStateException.class,
-                () -> publishingService.publish(tenant)
-        );
+        assertEquals("new-2",
+                publishingService.publish(tenant).path("id").asText());
 
-        assertTrue(
-                exception.getMessage().contains("outcome is uncertain")
-        );
-
-        verify(caracalApiClient, times(1)).publishCatalog(TENANT);
+        verify(caracalApiClient, times(2)).publishCatalog(TENANT);
+        verify(farePublicationService, times(2))
+                .commitPublishedDrafts(drafts);
     }
 
     // Availability publication tests
@@ -561,11 +588,18 @@ class PublishingServiceTest {
         List<AvailabilityRule> rules =
                 List.of(mock(AvailabilityRule.class));
 
-        when(farePublicationService.applyPendingFareChanges(tenant))
+        when(farePublicationService.prepareFareChanges(tenant))
+                .thenReturn(new FarePublicationPlan(List.of(), List.of()));
+
+        when(farePublicationService.applyPreparedFareChanges(
+                eq(tenant), any(FarePublicationPlan.class)))
                 .thenReturn(List.of());
 
-        when(availabilityPublicationService
-                .applyPendingAvailabilityChanges(tenant))
+        when(availabilityPublicationService.prepareAvailabilityChanges(tenant))
+                .thenReturn(new AvailabilityPublicationPlan(rules, List.of()));
+
+        when(availabilityPublicationService.applyPreparedAvailabilityChanges(
+                any(AvailabilityPublicationPlan.class)))
                 .thenReturn(rules);
 
         assertEquals(
@@ -591,8 +625,11 @@ class PublishingServiceTest {
         List<AvailabilityRule> rules =
                 List.of(mock(AvailabilityRule.class));
 
-        when(availabilityPublicationService
-                .applyPendingAvailabilityChanges(tenant))
+        when(availabilityPublicationService.prepareAvailabilityChanges(tenant))
+                .thenReturn(new AvailabilityPublicationPlan(rules, List.of()));
+
+        when(availabilityPublicationService.applyPreparedAvailabilityChanges(
+                any(AvailabilityPublicationPlan.class)))
                 .thenReturn(rules);
 
         publishingService.publish(tenant);
@@ -606,10 +643,10 @@ class PublishingServiceTest {
                 .fetchPublicationHistory(TENANT);
 
         order.verify(farePublicationService)
-                .applyPendingFareChanges(tenant);
+                .applyPreparedFareChanges(eq(tenant), any(FarePublicationPlan.class));
 
         order.verify(availabilityPublicationService)
-                .applyPendingAvailabilityChanges(tenant);
+                .applyPreparedAvailabilityChanges(any(AvailabilityPublicationPlan.class));
 
         order.verify(caracalApiClient)
                 .publishCatalog(TENANT);
@@ -634,7 +671,7 @@ class PublishingServiceTest {
                 .thenReturn(emptyHistory());
 
         when(availabilityPublicationService
-                .applyPendingAvailabilityChanges(tenant))
+                .applyPreparedAvailabilityChanges(any(AvailabilityPublicationPlan.class)))
                 .thenThrow(new IllegalStateException(
                         "Availability update failed"));
 
@@ -659,8 +696,11 @@ class PublishingServiceTest {
         List<AvailabilityRule> rules =
                 List.of(mock(AvailabilityRule.class));
 
-        when(availabilityPublicationService
-                .applyPendingAvailabilityChanges(tenant))
+        when(availabilityPublicationService.prepareAvailabilityChanges(tenant))
+                .thenReturn(new AvailabilityPublicationPlan(rules, List.of()));
+
+        when(availabilityPublicationService.applyPreparedAvailabilityChanges(
+                any(AvailabilityPublicationPlan.class)))
                 .thenReturn(rules);
 
         when(caracalApiClient.fetchPublicationHistory(TENANT))
@@ -682,37 +722,95 @@ class PublishingServiceTest {
     }
 
     @Test
-    void failedAvailabilityCommitBlocksAutomaticRetry() {
-
-        mockSuccessfulPublication();
+    void failedAvailabilityCommitAllowsVerifiedRetry() {
 
         List<AvailabilityRule> rules =
                 List.of(mock(AvailabilityRule.class));
 
-        when(availabilityPublicationService
-                .applyPendingAvailabilityChanges(tenant))
+        when(farePublicationService.prepareFareChanges(tenant))
+                .thenReturn(new FarePublicationPlan(List.of(), List.of()));
+
+        when(farePublicationService.applyPreparedFareChanges(
+                eq(tenant), any(FarePublicationPlan.class)))
+                .thenReturn(List.of());
+
+        when(availabilityPublicationService.prepareAvailabilityChanges(tenant))
+                .thenReturn(new AvailabilityPublicationPlan(rules, List.of()));
+
+        when(availabilityPublicationService.applyPreparedAvailabilityChanges(
+                any(AvailabilityPublicationPlan.class)))
                 .thenReturn(rules);
 
+        when(caracalApiClient.fetchPublicationHistory(TENANT))
+                .thenReturn(
+                        emptyHistory(),
+                        historyWithPublication("new-1"),
+                        historyWithPublication("new-1"),
+                        historyWithPublication("new-2"));
+
+        when(caracalApiClient.publishCatalog(TENANT))
+                .thenReturn(
+                        publicationResponse("new-1"),
+                        publicationResponse("new-2"));
+
         doThrow(new IllegalStateException("Availability rule changed"))
+                .doNothing()
                 .when(availabilityPublicationService)
                 .commitPublishedRules(rules);
 
-        assertThrows(
-                IllegalStateException.class,
-                () -> publishingService.publish(tenant)
-        );
+        assertThrows(IllegalStateException.class,
+                () -> publishingService.publish(tenant));
 
-        IllegalStateException exception = assertThrows(
-                IllegalStateException.class,
-                () -> publishingService.publish(tenant)
-        );
+        assertEquals("new-2",
+                publishingService.publish(tenant).path("id").asText());
 
-        assertTrue(
-                exception.getMessage().contains("outcome is uncertain")
-        );
+        verify(caracalApiClient, times(2)).publishCatalog(TENANT);
+        verify(availabilityPublicationService, times(2))
+                .commitPublishedRules(rules);
+    }
 
-        verify(caracalApiClient, times(1))
-                .publishCatalog(TENANT);
+    @Test
+    void invalidAvailabilityPreventsAllMutations() {
+
+        when(caracalApiClient.fetchPublicationHistory(TENANT))
+                .thenReturn(emptyHistory());
+
+        when(availabilityPublicationService.prepareAvailabilityChanges(tenant))
+                .thenThrow(new IllegalStateException("Invalid availability draft"));
+
+        assertThrows(IllegalStateException.class,
+                () -> publishingService.publish(tenant));
+
+        verify(farePublicationService, never())
+                .applyPreparedFareChanges(any(), any());
+
+        verify(availabilityPublicationService, never())
+                .applyPreparedAvailabilityChanges(any());
+
+        verify(caracalApiClient, never()).publishCatalog(anyString());
+
+        verify(farePublicationService, never())
+                .commitPublishedDrafts(anyList());
+
+        verify(availabilityPublicationService, never())
+                .commitPublishedRules(anyList());
+    }
+
+    @Test
+    void lowercaseCatalogKindIsAccepted() {
+
+        when(caracalApiClient.fetchPublicationHistory(TENANT))
+                .thenReturn(
+                        emptyHistory(),
+                        json("{\"publications\":[{\"id\":\"new-1\",\"kind\":\"catalog\"}]}"));
+
+        when(caracalApiClient.publishCatalog(TENANT))
+                .thenReturn(publicationResponse("new-1"));
+
+        assertEquals("new-1",
+                publishingService.publish(tenant).path("id").asText());
+
+        verify(farePublicationService).commitPublishedDrafts(drafts);
     }
 }
 

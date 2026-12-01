@@ -13,6 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.math.BigDecimal;
 import java.util.List;
+import ca.sfu.cmpt276.nywfareconfig.publishing.service.AvailabilityPublicationService.AvailabilityPublicationPlan;
 import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -172,6 +173,9 @@ class PublicationIntegrationTest {
         tenant = mock(Tenant.class);
 
         when(tenant.getCode()).thenReturn(TENANT);
+        when(tenant.isSandbox()).thenAnswer(
+                invocation -> TENANT.equals(tenant.getCode()));
+        when(tenant.isOdMode()).thenReturn(true);
         when(tenant.getGridMode()).thenReturn(GridMode.OD);
 
         when(tenantContext.getSelectedTenant())
@@ -181,8 +185,11 @@ class PublicationIntegrationTest {
                 .thenReturn(ACTOR);
 
         // Existing integration tests focus on fare publication.
-        when(availabilityPublicationService
-                .applyPendingAvailabilityChanges(tenant))
+        when(availabilityPublicationService.prepareAvailabilityChanges(tenant))
+                .thenReturn(new AvailabilityPublicationPlan(List.of(), List.of()));
+
+        when(availabilityPublicationService.applyPreparedAvailabilityChanges(
+                any(AvailabilityPublicationPlan.class)))
                 .thenReturn(List.of());
 
         draft = mock(FareDraft.class);

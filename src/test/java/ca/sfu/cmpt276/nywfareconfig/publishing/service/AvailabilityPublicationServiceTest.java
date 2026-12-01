@@ -51,6 +51,9 @@ class AvailabilityPublicationServiceTest {
         tenant = mock(Tenant.class);
 
         when(tenant.getCode()).thenReturn(TENANT);
+        when(tenant.isSandbox()).thenAnswer(
+                invocation -> TENANT.equals(tenant.getCode()));
+        when(tenant.isOdMode()).thenReturn(true);
         when(tenant.getGridMode()).thenReturn(GridMode.OD);
 
         rule = createRule(1L, false);
@@ -223,6 +226,7 @@ class AvailabilityPublicationServiceTest {
     void unsupportedGridModeIsRejected() {
 
         when(tenant.getGridMode()).thenReturn(null);
+        when(tenant.isOdMode()).thenReturn(false);
 
         assertThrows(
                 IllegalArgumentException.class,
