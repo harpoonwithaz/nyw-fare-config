@@ -620,45 +620,47 @@ Story 1.14: Google Login (Removed: the client does not require it, confirmed at 
 **GitHub issue:** Closed as not planned. It does not count toward velocity.
 
 
-### **Story 1.15: Operator Identity on Caracal API Requests**
+### Story 1.15: Operator Identity on Caracal API Requests
 
 * **GitHub Title:** `[Epic 1] Send operator identity in X-Actor header`
-* **Iteration:** `2 (actor identity implemented in Iteration 2)`
+* **Iteration:** <span class="it2-modified">2</span>
 * **Story Points:** `2`
-* **Story Description:** As a Client Services Admin, I want every action taken in the tool to be recorded with the signed-in operator's email, and that identity sent to the Caracal platform in the X-Actor header, so that each configuration change can be traced to a person.
+* **Story Description:** As a Client Services Admin, I want <span class="it2-modified">every change sent to the Caracal platform to name the signed-in operator, and read-only requests to be sent as the system</span>, so that each configuration change can be traced to a person without the platform rejecting ordinary reads.
 * **Actors / Personas:** Operator (`OPERATOR`), Caracal Client Services Admin (`CLIENT_SERVICES`)
 * **Preconditions & Triggers:**
-  * *Precondition:* The user is signed in and uses a feature that changes data, such as saving a fare change or a service alert.
-  * *Trigger:* The user saves, publishes or archives something.
+    * *Precondition:* <span class="it2-modified">The user is signed in and uses a feature that talks to Caracal, such as the alert form, the fare grid, availability or publishing.</span>
+    * *Trigger:* <span class="it2-modified">The application sends a request to the Caracal platform.</span>
 * **Actions / Postconditions:**
-  * *Action:* ActorService reads the signed-in user's account from the server-side session and returns the user's email. The feature that saves the change passes that email on.
-  * *Postcondition:* The change is traceable to the person: service alerts store the email in their created, updated, published and archived fields. When the REST client calls the Caracal API, the X-Actor header is the word `operator`, a colon and that email (planned, see the sub-tasks).
+    * *Action:* <span class="it2-modified">ActorService reads the signed-in user's email from the server-side session. CaracalActorInterceptor then sets the X-Actor header on the request: the word operator, a colon and the email for requests that change data, and the word system for read requests that are flagged as system requests.</span>
+    * *Postcondition:* <span class="it2-modified">Every change made through the tool can be traced to a person on the Caracal side and in our own audit fields, and read requests no longer fail with HTTP 403.</span>
 
-#### **Acceptance Criteria**
+#### Acceptance Criteria
 
-1. ActorService returns the email stored on the signed-in account, for example `admin@caracal.com`, and nothing else. The operator prefix is added only where the value is sent to Caracal (criterion 6).
+1. <span class="it2-modified">ActorService returns the email stored on the signed-in account, for example admin@caracal.com, and nothing else.</span>
 2. The value always comes from the server-side session and never from user input.
-3. ActorService refuses to produce a value when nobody is signed in, so no anonymous change is attributed to anyone.
-4. Service alerts keep who changed them: AlertService stores the email it is given in the created-by, updated-by, published-by and archived-by fields.
-5. Both roles produce the same format. The role does not change the value.
-6. Planned: every request sent to the Caracal API carries the header `X-Actor` with the value `operator:` followed by the signed-in user's email, for example `operator:admin@caracal.com`.
+3. <span class="it2-added">Requests that change data on the platform carry X-Actor with the value operator, a colon and the signed-in user's email, for example `operator:admin@caracal.com`.</span>
+4. <span class="it2-added">Read requests (tenant details, site list, product list, rate tables and price simulation) carry X-Actor with the value `system`. The live platform answers HTTP 403 when a read endpoint receives an operator value, which was found during live testing.</span>
+5. <span class="it2-modified">A request that changes data with nobody signed in is refused before it is sent. System read requests work without a signed-in user, for example loading the tenant list.</span>
+6. <span class="it2-added">Service alerts keep who changed them: the created-by, updated-by, published-by and archived-by fields hold the signed-in user's email.</span>
+7. <span class="it2-added">Both roles produce the same format. The role does not change the header.</span>
+8. <span class="it2-added">The header is set in one place, the Caracal interceptor. No other code sets X-Actor by hand.</span>
 
-#### **Test Scenarios**
+#### Test Scenarios
 
-* **Manual (Success):** Log in as admin and save a service alert, then check that its updated-by value is the admin's email. Log in as operator, edit the same alert and check that the value is now the operator's email.
-* **Manual (Failure / Edge Case):** Log out and open a save address directly. The login page appears and no record is created or changed.
-* **Automated (Unit / Slice / Integration):** A JUnit test of `ActorService.currentActorHeader()` with a security context holding an `AppUserDetails` returns exactly the user's email, and throws `IllegalStateException` with no authentication. A JUnit and Mockito test of `AlertService.save` asserts that the created-by and updated-by values equal the email passed in. A WireMock test (planned) asserts that the outgoing Caracal request header equals `operator:` followed by the email.
+* <span class="it2-modified">**Manual (Success):** Log in as admin and make a change that is sent to Caracal, then look at the audit entry for that change on the platform. It names the admin's email. Log in as operator, make a change and check that the entry names the operator.</span>
+* <span class="it2-added">**Manual (Success):** Open the alert form and the fare grid as admin. The site and ticket lists and the grid load with no 403 error, because reads are sent as the system.</span>
+* <span class="it2-modified">**Manual (Failure / Edge Case):** Log out and open a save address directly. The login page appears and nothing is sent to the platform.</span>
+* <span class="it2-modified">**Automated (Unit / Slice / Integration):** A JUnit test of ActorService returns exactly the user's email and throws IllegalStateException with nobody signed in. Interceptor tests cover three cases: a write request gets operator, a colon and the email, a read request flagged as system gets system, and a write request with nobody signed in is refused and not sent. A JUnit and Mockito test of AlertService.save asserts that the created-by and updated-by values equal the email passed in.</span>
 
-#### **Actionable Sub-tasks**
+#### Actionable Sub-tasks
 
-- [x] ActorService returns the signed-in user's email (changed in PR 108 so audit trails store the plain email).
-- [x] AlertService stores the actor email in the created-by, updated-by, published-by and archived-by fields.
-- [ ] Alert controllers pass the ActorService value as the actor.
-- [ ] REST client sends X-Actor as `operator:` followed by the email on every Caracal API request.
-- [ ] Rename currentActorHeader() to a name that says it returns an email, and update the test that still mocks the old prefixed value.
-- [ ] Automated tests for ActorService, alert audit fields and the outgoing header.
-
----
+- [x] ActorService returns the signed-in user's email (PR 108)
+- [x] <span class="it2-added">AlertService stores the actor email in the created-by, updated-by, published-by and archived-by fields</span>
+- [ ] <span class="it2-modified">CaracalActorInterceptor sets operator and the email for write requests and system for flagged read requests, and is registered on the Caracal REST client (PR 128)</span>
+- [ ] <span class="it2-added">Publishing write calls (fare update, availability update and catalog publish) send the operator, confirmed with Epic 5 (PR 132)</span>
+- [ ] <span class="it2-added">Alert controllers pass the ActorService value as the actor</span>
+- [ ] <span class="it2-added">Rename currentActorHeader() to a name that says it returns an email</span>
+- [ ] Automated tests for ActorService, the interceptor (write, read and no user) and the alert audit fields
 
 ### **Story 1.16: Search the User List**
 
