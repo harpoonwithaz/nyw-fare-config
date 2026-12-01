@@ -55,7 +55,16 @@ During Iteration 3, the team prioritized delivering a complete, end-to-end produ
 #### Epic 4: Extended Service Alert Workflows & Multi-Locale Expansion
 
 #### Epic 5: Multi-Tenant Reference Baselines & Cross-Epic Guardrails
-:::
+
+- Extend publication support to zonal fare configurations and additional tenant environments.
+- Support route-specific availability changes, temporal conditions, and product phase-outs.
+- Improve publication feedback by explicitly identifying skipped drafts and explaining why they could not be published.
+- Support missing remote rate assignments where permitted by the Caracal API.
+- Improve handling of time-gated fare drafts, including legacy drafts and changes across different pricing dates.
+- Add dedicated regression tests for time-gated fare publication.
+- Improve recovery and reconciliation following partial publication failures.
+- Enhance configuration history with detailed change comparisons and filtering.
+- Improve discrepancy resolution workflows by connecting validation results with relevant configuration editing pages.
 
 ### 3. Known Technical & Platform Limitations
 
