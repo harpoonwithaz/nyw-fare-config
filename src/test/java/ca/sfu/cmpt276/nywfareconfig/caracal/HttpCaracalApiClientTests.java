@@ -18,6 +18,8 @@ import static org.springframework.test.web.client.match.MockRestRequestMatchers.
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
+import ca.sfu.cmpt276.nywfareconfig.security.ActorService;
+
 import java.math.BigDecimal;
 import java.time.ZoneId;
 import java.util.List;
@@ -54,7 +56,7 @@ class HttpCaracalApiClientTests {
         RestClient.Builder builder = RestClient.builder().baseUrl(BASE_URL);
         mockServer = MockRestServiceServer.bindTo(builder).build();
         zonalMetadataProvider = mock(MetraJsonZonalMetadataProvider.class);
-        apiClient = new HttpCaracalApiClient(builder.build(), zonalMetadataProvider);
+        apiClient = new HttpCaracalApiClient(builder.build(), mock(ActorService.class), zonalMetadataProvider);
     }
 
     @Test

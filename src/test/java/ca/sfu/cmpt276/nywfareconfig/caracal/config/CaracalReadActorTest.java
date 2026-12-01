@@ -27,7 +27,10 @@ class CaracalReadActorTest {
         RestClient.Builder builder = RestClient.builder().baseUrl(BASE_URL)
                 .requestInterceptor(new CaracalActorInterceptor(actorService));
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
-        HttpCaracalApiClient client = new HttpCaracalApiClient(builder.build(), mock(MetraJsonZonalMetadataProvider.class));
+        HttpCaracalApiClient client = new HttpCaracalApiClient(
+                builder.build(),
+                actorService,
+                mock(MetraJsonZonalMetadataProvider.class));
 
         server.expect(requestTo(BASE_URL + "/tenant-get?tenantCode=NYW_SANDBOX"))
                 .andExpect(header("X-Actor", "system"))

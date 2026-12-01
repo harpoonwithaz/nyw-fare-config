@@ -79,6 +79,17 @@ public class FareDraft {
     @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt;
 
+    @Column(name = "pricing_date", length = 50)
+    private String pricingDate;
+
+    public String getPricingDate() {
+        return pricingDate;
+    }
+
+    public void setPricingDate(String pricingDate) {
+        this.pricingDate = pricingDate;
+    }
+
     public FareDraft() {
     }
 

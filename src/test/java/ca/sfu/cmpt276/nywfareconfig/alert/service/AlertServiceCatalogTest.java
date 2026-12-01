@@ -8,6 +8,7 @@ import ca.sfu.cmpt276.nywfareconfig.caracal.exception.CaracalApiException;
 import ca.sfu.cmpt276.nywfareconfig.fare.dto.CatalogOption;
 import ca.sfu.cmpt276.nywfareconfig.fare.model.GridMode;
 import ca.sfu.cmpt276.nywfareconfig.fare.service.FareService;
+import ca.sfu.cmpt276.nywfareconfig.publishing.service.ConfigurationChangeTracker;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -38,7 +39,11 @@ class AlertServiceCatalogTest {
     void setUp() {
         alerts = mock(ServiceAlertRepository.class);
         fares = mock(FareService.class);
-        service = new AlertService(alerts, mock(RouteScheduleRepository.class), fares);
+        service = new AlertService(
+                alerts,
+                mock(RouteScheduleRepository.class),
+                fares,
+                mock(ConfigurationChangeTracker.class));
         when(fares.getSecondaryFilterOptions(TENANT, GridMode.OD)).thenReturn(List.of(
                 new CatalogOption("PIER11", "Pier 11"),
                 new CatalogOption("HOB14ST", "Hoboken 14th St")));

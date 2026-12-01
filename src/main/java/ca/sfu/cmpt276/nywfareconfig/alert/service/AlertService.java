@@ -13,6 +13,7 @@ import ca.sfu.cmpt276.nywfareconfig.caracal.exception.CaracalApiException;
 import ca.sfu.cmpt276.nywfareconfig.fare.dto.CatalogOption;
 import ca.sfu.cmpt276.nywfareconfig.fare.model.GridMode;
 import ca.sfu.cmpt276.nywfareconfig.fare.service.FareService;
+import ca.sfu.cmpt276.nywfareconfig.publishing.service.ConfigurationChangeTracker;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,11 +40,17 @@ public class AlertService {
     private final ServiceAlertRepository alerts;
     private final RouteScheduleRepository schedules;
     private final FareService fares;
+    private final ConfigurationChangeTracker changeTracker;
 
-    public AlertService(ServiceAlertRepository alerts, RouteScheduleRepository schedules, FareService fares) {
+    public AlertService(
+            ServiceAlertRepository alerts,
+            RouteScheduleRepository schedules,
+            FareService fares,
+            ConfigurationChangeTracker changeTracker) {
         this.alerts = alerts;
         this.schedules = schedules;
         this.fares = fares;
+        this.changeTracker = changeTracker;
     }
 
     public List<ServiceAlert> list(String tenantCode, String search, AlertStatus status, String routeKey) {
@@ -214,6 +221,7 @@ public class AlertService {
         target.setUpdatedBy(actor);
 
         alerts.save(target);
+        changeTracker.markChanged(tenantCode);
         return errors;
     }
 
@@ -276,6 +284,8 @@ public class AlertService {
             draft.setPublishedAt(now);
             alerts.save(draft);
         }
+        changeTracker.markChanged(tenantCode);
+
         return errors;
     }
 
@@ -296,6 +306,7 @@ public class AlertService {
         // Unpublished edits of an archived alert have nothing left to replace, so they go too
         alerts.findFirstByReplacesAlertIdAndTenantCodeAndStatus(id, tenantCode, AlertStatus.DRAFT)
                 .ifPresent(alerts::delete);
+        changeTracker.markChanged(tenantCode);
         return true;
     }
 
@@ -309,6 +320,7 @@ public class AlertService {
             return false;
         }
         alerts.delete(found.get());
+        changeTracker.markChanged(tenantCode);
         return true;
     }
 
