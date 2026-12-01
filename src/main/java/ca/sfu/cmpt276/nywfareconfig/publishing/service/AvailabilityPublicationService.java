@@ -19,6 +19,14 @@ import ca.sfu.cmpt276.nywfareconfig.tenant.model.Tenant;
 @Service
 public class AvailabilityPublicationService {
 
+    private static class MissingRateAssignmentException
+            extends IllegalStateException {
+
+        MissingRateAssignmentException(String message) {
+            super(message);
+        }
+    }
+
 
 
     private final AvailabilityRuleRepository availabilityRuleRepository;
@@ -56,6 +64,7 @@ public class AvailabilityPublicationService {
                         .findByTenantCodeAndPendingPublishTrue(tenant.getCode());
 
         List<AvailabilityUpdate> updates = new ArrayList<>();
+        List<AvailabilityRule> supportedRules = new ArrayList<>();
 
         // Validate all pending rules before applying any mutations.
         for (AvailabilityRule rule : pendingRules) {
@@ -65,28 +74,24 @@ public class AvailabilityPublicationService {
                         "Unsupported availability rule: " + rule.getId());
             }
 
-            if (!AvailabilityRule.ALL_ROUTES.equals(rule.getRouteCode())) {
-                throw new IllegalStateException(
-                        "Route-specific availability publication is not "
-                                + "currently supported for rule "
-                                + rule.getId());
+            if (!AvailabilityRule.ALL_ROUTES.equals(rule.getRouteCode())
+                    || rule.getTemporalCondition() != null
+                    || rule.isPhasedOut()) {
+                continue;
             }
 
-            if (rule.getTemporalCondition() != null) {
-                throw new IllegalStateException(
-                        "Temporal availability publication is not "
-                                + "currently supported for rule "
-                                + rule.getId());
-            }
+            RateAssignmentSummary assignment;
 
-            if (rule.isPhasedOut()) {
-                throw new IllegalStateException(
-                        "Product phase-out publication is not "
-                                + "currently supported for rule "
-                                + rule.getId());
+            try {
+                assignment = getAssignment(rule);
+            } catch (MissingRateAssignmentException ex) {
+                System.out.println(
+                        "Skipping incompatible availability draft: "
+                                + rule.getId()
+                                + " | Terminal: " + rule.getSiteCode()
+                                + " | Product: " + rule.getProductCode());
+                continue;
             }
-
-            RateAssignmentSummary assignment = getAssignment(rule);
 
             String targetCellType =
                     rule.isAvailable() ? "VALUE" : "NOT_SOLD";
@@ -118,6 +123,7 @@ public class AvailabilityPublicationService {
                             + " | Target state: "
                             + targetCellType);
 
+            supportedRules.add(rule);
             updates.add(new AvailabilityUpdate(
                     rule,
                     assignment.id(),
@@ -126,7 +132,7 @@ public class AvailabilityPublicationService {
         }
 
         return new AvailabilityPublicationPlan(
-                List.copyOf(pendingRules),
+                List.copyOf(supportedRules),
                 List.copyOf(updates));
     }
 
@@ -248,8 +254,7 @@ public class AvailabilityPublicationService {
                         .toList();
 
         if (matchingAssignments.isEmpty()) {
-            throw new IllegalStateException(
-                    "No rate assignment found for rule "
+            throw new MissingRateAssignmentException("No rate assignment found for rule "
                             + rule.getId());
         }
 

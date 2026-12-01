@@ -250,37 +250,29 @@ class AvailabilityPublicationServiceTest {
     }
 
     @Test
-    void routeSpecificAvailabilityIsRejected() {
+    void routeSpecificAvailabilityIsSkipped() {
 
         when(rule.getRouteCode()).thenReturn("ROUTE-1");
 
-        IllegalStateException exception = assertThrows(
-                IllegalStateException.class,
-                () -> service.applyPendingAvailabilityChanges(tenant)
-        );
-
         assertTrue(
-                exception.getMessage().contains("Route-specific")
+                service.applyPendingAvailabilityChanges(tenant).isEmpty()
         );
 
         verifyNoInteractions(caracalApiClient);
+        verify(repository, never()).saveAll(anyList());
     }
 
     @Test
-    void phasedOutProductIsRejected() {
+    void phasedOutProductIsSkipped() {
 
         when(rule.isPhasedOut()).thenReturn(true);
 
-        IllegalStateException exception = assertThrows(
-                IllegalStateException.class,
-                () -> service.applyPendingAvailabilityChanges(tenant)
-        );
-
         assertTrue(
-                exception.getMessage().contains("phase-out")
+                service.applyPendingAvailabilityChanges(tenant).isEmpty()
         );
 
         verifyNoInteractions(caracalApiClient);
+        verify(repository, never()).saveAll(anyList());
     }
 
     @Test
@@ -307,33 +299,19 @@ class AvailabilityPublicationServiceTest {
     }
 
     @Test
-    void missingProductAssignmentPreventsMutation() {
+    void missingProductAssignmentIsSkipped() {
 
         when(caracalApiClient.fetchRateTable(rateTableRequest()))
-                .thenReturn(Optional.of(List.of(
-                        new RateAssignmentSummary(
-                                "different-assignment",
-                                "OTHER_PRODUCT",
-                                "VALUE",
-                                RULE_SET
-                        )
-                )));
-
-        IllegalStateException exception = assertThrows(
-                IllegalStateException.class,
-                () -> service.applyPendingAvailabilityChanges(tenant)
-        );
+                .thenReturn(Optional.of(List.of()));
 
         assertTrue(
-                exception.getMessage().contains("No rate assignment")
+                service.applyPendingAvailabilityChanges(tenant).isEmpty()
         );
 
-        verify(caracalApiClient, never())
-                .updateRateAssignment(
-                        anyString(),
-                        anyString(),
-                        anyString()
-                );
+        verify(caracalApiClient, never()).updateRateAssignment(
+                anyString(), anyString(), anyString());
+
+        verify(repository, never()).saveAll(anyList());
     }
 
     @Test
@@ -457,31 +435,31 @@ class AvailabilityPublicationServiceTest {
     }
 
     @Test
-    void allRulesAreValidatedBeforeAnyMutation() {
+    void unsupportedRulesDoNotBlockSupportedRules() {
 
-        AvailabilityRule invalidRule = createRule(2L, false);
+        AvailabilityRule unsupportedRule = createRule(2L, false);
 
-        when(invalidRule.getRouteCode()).thenReturn("ROUTE-1");
+        when(unsupportedRule.getRouteCode()).thenReturn("ROUTE-1");
 
         when(repository.findByTenantCodeAndPendingPublishTrue(TENANT))
-                .thenReturn(List.of(rule, invalidRule));
+                .thenReturn(List.of(rule, unsupportedRule));
 
         when(caracalApiClient.fetchRateTable(rateTableRequest()))
                 .thenReturn(
-                        Optional.of(List.of(assignment("VALUE")))
+                        Optional.of(List.of(assignment("VALUE"))),
+                        Optional.of(List.of(assignment("NOT_SOLD")))
                 );
 
-        assertThrows(
-                IllegalStateException.class,
-                () -> service.applyPendingAvailabilityChanges(tenant)
+        var publishedRules =
+                service.applyPendingAvailabilityChanges(tenant);
+
+        assertEquals(List.of(rule), publishedRules);
+
+        verify(caracalApiClient).updateRateAssignment(
+                TENANT,
+                ASSIGNMENT_ID,
+                "NOT_SOLD"
         );
-
-        verify(caracalApiClient, never())
-                .updateRateAssignment(
-                        anyString(),
-                        anyString(),
-                        anyString()
-                );
 
         verify(repository, never()).saveAll(anyList());
     }

@@ -353,6 +353,7 @@ public class HttpCaracalApiClient implements CaracalApiClient {
                         .post()
                         .uri("/quote-create")
                         .attribute("useSystemActor", false)
+                        .contentType(MediaType.APPLICATION_JSON)
                         .body(requestBody)
                         .retrieve()
                         .body(JsonNode.class));

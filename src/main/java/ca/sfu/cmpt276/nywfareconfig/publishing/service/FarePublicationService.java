@@ -207,14 +207,21 @@ public class FarePublicationService {
 
     private FareRule getBaseline(Tenant tenant, FareDraft draft) {
 
-        return fareService.getBaselineFareRule(
+        var baseline = draft.getPricingDate() == null
+                ? fareService.getBaselineFareRule(
                         tenant,
                         draft.getOriginIdentifier(),
                         draft.getDestIdentifier(),
                         draft.getProductCode())
-                .orElseThrow(() -> new IllegalStateException(
-                        "No baseline fare found for draft "
-                                + draft.getId()));
+                : fareService.getBaselineFareRule(
+                        tenant,
+                        draft.getOriginIdentifier(),
+                        draft.getDestIdentifier(),
+                        draft.getProductCode(),
+                        draft.getPricingDate());
+
+        return baseline.orElseThrow(() -> new IllegalStateException(
+                "No baseline fare found for draft " + draft.getId()));
     }
 
     public record FarePublicationPlan(

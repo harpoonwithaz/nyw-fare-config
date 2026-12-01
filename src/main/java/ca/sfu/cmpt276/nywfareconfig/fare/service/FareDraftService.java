@@ -261,6 +261,9 @@ public class FareDraftService {
                 existingDraft.setDraftPrice(normalizedNewPrice);
                 existingDraft.setActionType(req.getActionType());
                 existingDraft.setDraftStatus(DraftStatus.PENDING);
+                if (hasPricingDate && existingDraft.getPricingDate() == null) {
+                    existingDraft.setPricingDate(pricingDate);
+                }
                 toSave.add(existingDraft);
             } else {
                 FareDraft newDraft = new FareDraft(
@@ -276,6 +279,7 @@ public class FareDraftService {
                         req.getTargetStatus(),
                         req.getActionType(),
                         DraftStatus.PENDING);
+                newDraft.setPricingDate(hasPricingDate ? pricingDate : null);
                 toSave.add(newDraft);
             }
         }

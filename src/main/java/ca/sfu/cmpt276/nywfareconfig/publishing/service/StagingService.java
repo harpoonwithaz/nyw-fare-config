@@ -71,7 +71,7 @@ public class StagingService {
         boolean isZonal = draft.getGridMode() == GridMode.ZONAL;
 
         BigDecimal baselinePrice =
-                fareBaselineProvider.getBaselinePrice(draft);
+                draft.getOriginalPrice();
 
         return new ConfigurationChangeView(
                 draft.getTenantCode(),
