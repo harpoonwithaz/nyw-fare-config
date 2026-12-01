@@ -97,7 +97,15 @@
                             </div>
                         </div>
 
-                        <!-- Pending Change Counters -->
+                        <div th:unless="${publishingSupported}"
+     class="alert alert-warning"
+     role="alert">
+    <i class="bi bi-info-circle me-2"></i>
+    <span th:text="${unsupportedPublishingMessage}"></span>
+</div>
+
+<th:block th:if="${publishingSupported}">
+<!-- Pending Change Counters -->
                         <div class="row g-3 mb-4">
 
                             <div class="col-md-4">
@@ -436,7 +444,7 @@
                             Schedule publication is not yet supported.
                         </p>
 
-                    </div>
+                    </th:block></div>
                     <!-- END CONFIGURATION REVIEW TAB -->
 
                     <!-- HISTORY TAB -->
@@ -550,10 +558,10 @@
     <!-- Scripts -->
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 
-    <script th:src="@{/js/publishing-review.js}"></script>
+    <script th:if="${publishingSupported}" th:src="@{/js/publishing-review.js}"></script>
     <script th:src="@{/js/publishing-history.js}"></script>
-    <script th:src="@{/js/publication-validation.js}"></script>
-    <script th:src="@{/js/publication-publish.js}"></script>
+    <script th:if="${publishingSupported}" th:src="@{/js/publication-validation.js}"></script>
+    <script th:if="${publishingSupported}" th:src="@{/js/publication-publish.js}"></script>
 
 </body>
 </html>

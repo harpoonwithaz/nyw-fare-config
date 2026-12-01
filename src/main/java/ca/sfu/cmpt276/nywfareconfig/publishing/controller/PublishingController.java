@@ -39,11 +39,18 @@ public class PublishingController {
                 ? selectedTenant.getCode()
                 : null;
 
+        boolean publishingSupported =
+                "NYW_SANDBOX".equals(tenantCode);
+
         List<ConfigurationChangeView> fareChanges =
-                stagingService.getConfigurationChanges(tenantCode);
+                publishingSupported
+                        ? stagingService.getConfigurationChanges(tenantCode)
+                        : List.of();
 
         List<AvailabilityRule> availabilityChanges =
-                stagingService.getPendingAvailabilityChanges(tenantCode);
+                publishingSupported
+                        ? stagingService.getPendingAvailabilityChanges(tenantCode)
+                        : List.of();
 
         long totalCount =
                 fareChanges.size() + availabilityChanges.size();
@@ -63,7 +70,19 @@ public class PublishingController {
         model.addAttribute("changedCount", changedCount);
         model.addAttribute("unchangedCount", unchangedCount);
 
-        boolean canPublish = authentication != null
+        model.addAttribute(
+                "publishingSupported",
+                publishingSupported);
+
+        model.addAttribute(
+                "unsupportedPublishingMessage",
+                publishingSupported
+                        ? ""
+                        : "Configuration review and publication are currently "
+                        + "supported only for NYW_SANDBOX.");
+
+        boolean canPublish = publishingSupported
+                && authentication != null
                 && authentication.isAuthenticated()
                 && authentication.getAuthorities().stream()
                         .anyMatch(authority ->
