@@ -7,6 +7,7 @@ document.addEventListener("DOMContentLoaded", function () {
         drafts: {},
         isDirty: false
     };
+    let bypassUnloadGuard = false;
 
     const btnSave = document.getElementById("btnSaveAvailabilityDrafts");
     const btnDiscard = document.getElementById("discardDraftsBtn");
@@ -434,6 +435,7 @@ document.addEventListener("DOMContentLoaded", function () {
     if (btnDiscard) {
         btnDiscard.addEventListener("click", function () {
             stagedAvailabilityDrafts.isDirty = false;
+            bypassUnloadGuard = true;
             window.location.reload();
         });
     }
@@ -454,6 +456,7 @@ document.addEventListener("DOMContentLoaded", function () {
                     throw new Error(body.message || `Failed to discard staged drafts (${response.status}).`);
                 }
                 stagedAvailabilityDrafts.isDirty = false;
+                bypassUnloadGuard = true;
                 window.location.reload();
             })
             .catch(error => {
@@ -509,95 +512,38 @@ document.addEventListener("DOMContentLoaded", function () {
         });
     }
 
-    // --- 4. Unsaved-changes navigation & filter guard ---
-    function bindNavigationGuards() {
-        let pendingLeaveAction = null;
-        const unsavedModalEl = document.getElementById("unsavedNavigationModal");
-        const unsavedModal = unsavedModalEl ? new bootstrap.Modal(unsavedModalEl) : null;
-        const btnConfirmLeave = document.getElementById("btnConfirmLeavePage");
+    // --- 4. Context-switch guard (matching draft-manager.js) & native beforeunload ---
+    function bindContextSwitchGuards() {
+        ["globalTenantSelect", "siteSelect", "destSelect", "pricingDateInput"].forEach(controlId => {
+            const controlEl = document.getElementById(controlId);
+            if (!controlEl || !controlEl.form) return;
 
-        function guardLeave(actionFn) {
-            if (!stagedAvailabilityDrafts.isDirty) {
-                actionFn();
-                return;
-            }
-            pendingLeaveAction = actionFn;
-            if (unsavedModal) {
-                unsavedModal.show();
-            } else if (window.confirm("You have unsaved availability changes that will be lost. Are you sure you want to leave?")) {
-                stagedAvailabilityDrafts.isDirty = false;
-                actionFn();
-            }
-        }
+            const initialValue = controlEl.value;
+            controlEl.onchange = null;
+            controlEl.removeAttribute("onchange");
 
-        if (btnConfirmLeave) {
-            btnConfirmLeave.addEventListener("click", function () {
-                stagedAvailabilityDrafts.isDirty = false;
-                if (unsavedModal) unsavedModal.hide();
-                if (typeof pendingLeaveAction === "function") {
-                    const fn = pendingLeaveAction;
-                    pendingLeaveAction = null;
-                    fn();
+            controlEl.addEventListener("change", () => {
+                if (stagedAvailabilityDrafts.isDirty) {
+                    const confirmed = window.confirm(
+                        "You have unsaved availability changes. Switching will discard your pending drafts. Continue?"
+                    );
+                    if (!confirmed) {
+                        controlEl.value = initialValue;
+                        return;
+                    }
+                    bypassUnloadGuard = true;
                 }
-            });
-        }
-
-        document.querySelectorAll("aside a.nav-link, aside a[href], header a[href]").forEach(link => {
-            link.addEventListener("click", function (event) {
-                const href = this.getAttribute("href");
-                if (!href || href.startsWith("#") || !stagedAvailabilityDrafts.isDirty) return;
-                event.preventDefault();
-                guardLeave(() => { window.location.href = href; });
+                controlEl.form.submit();
             });
         });
 
-        const filterForm = document.getElementById("availabilityFilterForm");
-        ["siteSelect", "destSelect", "pricingDateInput"].forEach(id => {
-            const control = document.getElementById(id);
-            if (!control || !filterForm) return;
-            let previousValue = control.value;
-            control.addEventListener("focus", () => { previousValue = control.value; });
-            control.addEventListener("change", function () {
-                if (!stagedAvailabilityDrafts.isDirty) {
-                    filterForm.submit();
-                    return;
-                }
-                const nextValue = control.value;
-                control.value = previousValue;
-                guardLeave(() => {
-                    control.value = nextValue;
-                    filterForm.submit();
-                });
-            });
-        });
-
-        const tenantSelect = document.getElementById("globalTenantSelect");
-        if (tenantSelect && tenantSelect.form) {
-            let prevTenant = tenantSelect.value;
-            tenantSelect.addEventListener("focus", () => { prevTenant = tenantSelect.value; });
-            tenantSelect.onchange = null;
-            tenantSelect.removeAttribute("onchange");
-            tenantSelect.addEventListener("change", function () {
-                if (!stagedAvailabilityDrafts.isDirty) {
-                    tenantSelect.form.submit();
-                    return;
-                }
-                const nextTenant = tenantSelect.value;
-                tenantSelect.value = prevTenant;
-                guardLeave(() => {
-                    tenantSelect.value = nextTenant;
-                    tenantSelect.form.submit();
-                });
-            });
-        }
-
-        window.addEventListener("beforeunload", function (event) {
-            if (stagedAvailabilityDrafts.isDirty) {
+        window.addEventListener("beforeunload", event => {
+            if (stagedAvailabilityDrafts.isDirty && !bypassUnloadGuard) {
                 event.preventDefault();
                 event.returnValue = "";
             }
         });
     }
 
-    bindNavigationGuards();
+    bindContextSwitchGuards();
 });

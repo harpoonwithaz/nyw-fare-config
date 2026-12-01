@@ -62,7 +62,6 @@ public class AvailabilityController {
         }
 
         LocalDate resolvedDate = resolveSelectedDate(pricingDateParam);
-        tenantContext.setSelectedDate(resolvedDate.toString());
 
         String candidateSite = (siteParam != null && !siteParam.isBlank())
                 ? siteParam
@@ -108,19 +107,27 @@ public class AvailabilityController {
     }
 
     private LocalDate resolveSelectedDate(String pricingDateParam) {
-        if (pricingDateParam != null && !pricingDateParam.isBlank()) {
+        if (pricingDateParam != null) {
+            if (pricingDateParam.isBlank()) {
+                tenantContext.setSelectedDate(null);
+                return LocalDate.now();
+            }
             try {
-                return LocalDate.parse(pricingDateParam.trim());
+                LocalDate parsed = LocalDate.parse(pricingDateParam.trim());
+                tenantContext.setSelectedDate(parsed.toString());
+                return parsed;
             } catch (DateTimeParseException ignored) {
-                // Fall back to existing TenantContext date or today
+                tenantContext.setSelectedDate(null);
+                return LocalDate.now();
             }
         }
+
         String contextDate = tenantContext.getSelectedDate();
         if (contextDate != null && !contextDate.isBlank()) {
             try {
                 return LocalDate.parse(contextDate.trim());
             } catch (DateTimeParseException ignored) {
-                // Fall back to today
+                tenantContext.setSelectedDate(null);
             }
         }
         return LocalDate.now();
