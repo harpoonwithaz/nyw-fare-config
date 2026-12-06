@@ -1,128 +1,97 @@
 # NY Waterway Fare Configuration Tool
 
-**Course:** CMPT 276 — Introduction to Software Engineering, Simon Fraser University
-
-**Project Repository:** [https://github.com/harpoonwithaz/nyw-fare-config](https://github.com/harpoonwithaz/nyw-fare-config)
-
-**Authors:** [Athan L](https://github.com/wishadele), [Harendeep](https://github.com/harendeep29-eng), [Lakshya J](https://github.com/lakshyajoshipersonal-bit),
-[Oliver T](https://github.com/harpoonwithaz/), [Tejas D](https://github.com/tejas6433)
-
-**Application Link:** [nyw-fare-config](https://nyw-fare-config.onrender.com/)
+**Course:** CMPT 276 — Introduction to Software Engineering, Simon Fraser University  
+**Repository:** [github.com/harpoonwithaz/nyw-fare-config](https://github.com/harpoonwithaz/nyw-fare-config)  
+**Authors:** [Athan L](https://github.com/wishadele), [Harendeep S](https://github.com/harendeep29-eng), [Lakshya J](https://github.com/lakshyajoshipersonal-bit), [Oliver T](https://github.com/harpoonwithaz/), [Tejas D](https://github.com/tejas6433)  
 
 ## Abstract
 
-NY Waterway Fare Configuration Tool is an administrative web application designed to replace the fragile, manual configuration workflow currently used by Caracal Technologies and NY Waterway (NYW) to configure physical Ticket Vending Machines (TVMs) across ferry terminals.
-The application provides an interactive interface for client services staff and operators to update origin-destination fares, manage ticket availability and sales windows, author pre-purchase route alert banners, and publish vetted catalog configurations.
-The technical implementation will include a Java Spring Boot web application using Thymeleaf as the templating engine with a PostgreSQL database for storing session based credentials and persistent storage.
-The application communicates via REST HTTP calls with Caracal Technologies’ Docker-packaged multi-tenant platform API and server.
+The **NY Waterway Fare Configuration Tool** is an administrative web application built to replace the fragile, spreadsheet-and-email workflow used by Caracal Technologies and New York Waterway (NYW) to configure physical Ticket Vending Machines (TVMs) across commuter ferry terminals.
+
+Built with **Java 25**, **Spring Boot 4.1.1**, **Thymeleaf**, and **PostgreSQL**, the application serves as a Backend-for-Frontend (BFF) and staging workspace for transit operations staff. Authorized users can edit Origin-Destination (O-D) and Zonal fare matrices, configure ticket availability and time-gated sales windows, author bilingual passenger service alerts, validate pending changes against reference datasets, and publish vetted catalog releases directly to Caracal's multi-tenant platform API.
 
 ## Core Problem & How We Solve It
 
 ### Background
 
-Caracal Technologies manufactures and operates TVMs for parking facilities, parks and recreation, and municipal/mass transit clients, including New York Waterway (NYW).
-New York Waterway operates commuter ferry services across multiple terminals with distinct route-based pricing and operating schedules.
+Caracal Technologies manufactures and operates TVMs for municipal and mass-transit clients, including New York Waterway (NYW), which operates commuter ferry routes across multiple terminals with route-based pricing and schedule-dependent ticket offerings.
 
-### Current workflow & Existing Systems
+### Current Workflow & Existing Systems
 
-NYW operational staff compile route updates, schedule changes, and rate adjustments into complex, two-dimensional Microsoft Excel spreadsheets.
-These spreadsheets are emailed to Caracal Technologies, where engineers manually translate spreadsheet rows into raw, deeply nested JSON configuration files.
-These spreadsheets provide no transactional integrity, no live synchronization with TVM fleet endpoints, no constraint checking, and require technical developers to execute updates.
-
-Existing commercial fleet configuration suites (e.g., SAP, custom automated fare collection platforms) are costly, proprietary, and incompatible with Caracal’s multi-tenant dimensional pricing architecture.
+Previously, NYW operations staff compiled fare adjustments, availability changes, and schedule updates in multi-tab Excel spreadsheets and emailed them to Caracal engineers for manual translation into deeply nested JSON files. That workflow lacked transactional staging, automated validation, or live synchronization with TVM catalog endpoints. Meanwhile, off-the-shelf commercial fare suites are rigid, costly, and incompatible with Caracal's multi-tenant dimensional pricing model.
 
 ### What Problem We Solve
 
-The reliance on spreadsheets and manual process of updating the ferry ticket prices, availability, and customer warning messages is extremely time consuming.
-Our application aims to solve this problem by providing a centralized, user friendly interface where the employees can manage ticket configurations, review changes, and publish updates more efficiently and accurately.
-It will introduce localized persistence for pre-purchase passenger notices, and enforce strict front-end and server-side schema constraints (e.g., preventing negative dollar amounts or malformed schedules) at the point of entry.
+- **Eliminates Manual JSON Translation:** Replaces spreadsheet handoffs with an interactive rate grid and automated catalog publishing pipeline.
+- **Adds Safe Multi-Day Staging:** Persists uncommitted rate and availability edits in a local PostgreSQL staging buffer so teams can review changes before publishing to the live sandbox catalog.
+- **Enforces Input & Business Validation:** Prevents negative prices, invalid decimal precision, and catalog discrepancies before changes reach TVM endpoints.
+- **Bridges Platform Schema Gaps:** Introduces local persistence for bilingual (`en-US` / `es-US`) pre-purchase service alerts and route operating schedules not natively stored by Caracal's API.
 
 ### Target Audience
 
-This web application is an administrative utility tool engineered for enterprise mass-transit operations, replacing disconnected email threads and raw spreadsheet manipulation with a single operational source of truth.
-The primary target audience consists of Caracal Technologies client services personnel responsible for maintaining client configurations, with New York Waterway station operators and dispatchers serving as secondary stakeholders who require intuitive visibility into route availability and customer service alerts.
+- **Caracal Client Services (`CLIENT_SERVICES`):** Administrative staff responsible for managing tenant configurations, user accounts, discrepancy validation, and final catalog publication.
+- **Transit Operators & Dispatchers (`OPERATOR`):** Operations personnel who stage fare adjustments, manage product availability windows, and publish pre-purchase route alerts.
 
 ## Project Scope & 5 Core Epics
 
-### Features and Sub-problems
+The application is structured as a unified enterprise operational tool organized into five end-to-end architectural epics, with each team member owning a full vertical slice across UI templates, validation, persistence, and API integration.
 
-The NY Waterway Fare Configuration Tool is structured not as disconnected features, but as a single, unified enterprise utility addressing five core sub-problems.
-To ensure equitable scope across all five team members, each engineer assumes end-to-end ownership over one architectural epic, spanning controller endpoints, data transfer validation, relational persistence, and user interface workflows.
-
-### Epic 1 : Operator Authentication & Role-Based Access Control
+### Epic 1: Operator Authentication & Role-Based Access Control
 
 **Lead:** *Harendeep S*
 
-The main focus of this epic is to provide NY Waterway employees with a secure and convenient way to access the system and to prevent unauthorized access.
+Provides secure, session-backed authentication and role-based access control (RBAC) tailored to transit operations:
 
-In this epic, we will develop a login page using spring sessions and a PostgreSQL database, which would allow employees to sign in using their registered email address or username and password.
-In later iterations, we will develop a Google Login page which would allow employees to sign in using their authorized Google accounts to achieve a faster and easier login process.
+- **Database-Backed Login & Sessions:** Authenticates staff via email or username with BCrypt-hashed passwords stored in PostgreSQL and managed via Spring Security and JDBC-backed HTTP sessions.
+- **Role-Based Permissions:** Enforces strict separation between standard `OPERATOR` users (staging edits, availability, and alerts) and `CLIENT_SERVICES` administrators (user provisioning, alert archiving, and catalog publishing).
+- **Platform Audit Attribution:** Maps each signed-in user's email directly to Caracal's `X-Actor: operator:<email>` HTTP header on outbound API requests so every platform mutation is traceable.
 
-In both of these iterations, we will carefully and strictly verify user credentials and ensure that only authorized employees can access the system using a role-based access control system.
-Verified operator emails will directly map to Caracal's `X-Actor: operator:<email>` API http header.
-
-In case of unauthorized accounts, invalid credentials, missing fields, and authentication failures, we will also display appropriate error messages.
-
-We will also implement a logout system which logs the user out for improved security and also auto-logout after a set time.
-The main goal is to provide NY Waterway employees with a secure, user-friendly authentication experience through both session credential login and Google login, ensuring that only authorized users can access the system.
-
-### Epic 2 : Interactive Origin-Destination Rate Grid & Fare Management
+### Epic 2: Interactive Fare Grid & Multi-Tenant Rate Management
 
 **Lead:** *Oliver T*
 
-This epic addresses the core daily task of NY Waterway fare managers by delivering an interactive rate table that mirrors the operator's mental model.
-It replaces the error-prone manual translation of spreadsheets into raw JSON configuration files by providing an intuitive, web-based rate management matrix for Caracal client services personnel and New York Waterway administrators.
+Replaces manual spreadsheet editing with an interactive pricing matrix supporting both **Origin-Destination (O-D)** (e.g., `NYW_SANDBOX`) and **Zonal** (e.g., `METRA`) transit networks:
 
-When an operator selects an origin terminal, the interface dynamically constructs a comprehensive interactive pricing grid displaying every valid route destination alongside all ticket products and their prevailing prices.
-Each row will represent an outbound destination, and columns represent the price catalog (e.g., ADULT_ONEWAY, CHILD_ONEWAY, FULL_10TRIP, FULL_MONTHLY, BIKE_ONEWAY).
-Each cell will clearly display its active pricing status in the standard U.S. currency format, and routes that are not currently offered or active at that station display distinctive visual badges (e.g., NOT_SOLD or N/A) rather than ambiguous blank fields, preventing confusion between un-configured fares and free fares.
+- **Live Matrix Hydration & Date Simulation:** Dynamically renders destination/product fares for a selected terminal or zone, distinguishing active prices from `NOT_SOLD` and `N/A` states and supporting a Pricing Date filter to preview weekday vs. weekend schedules.
+- **Inline Editing & Visual Draft Staging:** Highlights modified cells in real time, supports single-cell or grid-wide reverts, and persists staged changes in PostgreSQL across page reloads and terminal switches.
+- **Zonal Rate Tier & Station Mapping:** Provides Zonal tier management and station-to-zone mapping workflows for zone-based rail operators.
+- **Two-Tier Validation & Diff Confirmation:** Validates currency inputs in the browser and on the server before summarizing old-vs-new price deltas in a confirmation modal.
 
-The operator can click directly into any price cell to enter edit mode. As values are adjusted, the interface visually highlights modified cells with a "pending draft" state, giving the operator an immediate visual log of all uncommitted modifications on the active page.
-The operator can discard pending edits on a cell-by-cell basis or reset the entire grid back to the current platform state before executing a save.
-Once satisfied with the adjustments, the operator clicks "Save Rate Changes". A confirmation dialog presents a concise summary of all pending rate changes (specifying Origin, Destination, Product, Old Price, and New Price) before final submission.
-Upon confirmation, the application commits the changes through the backend and returns a real-time status alert confirming how many price rules were updated on the platform.
-
-Because the physical ticket vending machines rely on exact decimal pricing rules, this epic enforces multi-tiered client side (Browser) and server side (Spring Boot) data validation, handling Caracal platform architectural constraints.
-The module implements real-time client-side validation to reject blank entries, negative numbers, and currency values with more than two decimal places.
-On submission, the backend converts grid modifications into transactional payload rows and executes bulk price adjustments against the platform API, updating the live origin-destination rule sets immediately.
-
-### Epic 3 : Ticket Availability and Product Lifecycle Management
+### Epic 3: Ticket Availability and Product Lifecycle Management
 
 **Lead:** *Athan L*
 
-This epic delivers granular administrative control over where and when ticketing products can be purchased across the transit network.
+Gives operators granular control over where and when ticketing products are available for purchase across terminals:
 
-Operators can toggle individual ticket classes on or off across specific terminal rate tables, cleanly handling permanent phase-outs such as the network-wide discontinuation of Senior fares.
-Furthermore, the engine models temporal availability conditions using the platform's when-condition-create mechanism, enforcing recurring calendar windows such as monthly pass sales (active exclusively from the twentieth of the preceding month through the tenth of the current month) and segregating weekday-only commuter products from weekend-specific fares.
+- **Terminal & Product Sellability Toggles:** Enables operators to stage product availability changes across terminal rate tables, including permanent product phase-outs (such as discontinued senior fares).
+- **Temporal Sales Windows:** Models recurring calendar rules and date/time restrictions (such as monthly pass purchase windows or weekday-only commuter tickets) synchronized with Caracal's scheduling rules upon publication.
 
-### Epic 4 : Pre-Purchase Service Alerts and TVM Preview
+### Epic 4: Bilingual Pre-Purchase Service Alerts & Route Schedules
 
 **Lead:** *Tejas D*
 
-This module overcomes a core backend limitation of Caracal's platform, which currently provides no native schema for persisting customer warning banners or station service hours.
+Bridges a schema gap in Caracal's platform by adding local PostgreSQL persistence for passenger-facing notices and route operating hours:
 
-This epic implements a local PostgreSQL schema to store alert definitions, inactive route schedules, and customizable button actions, complete with dual-language support for English and Spanish terminal displays.
+- **Bilingual Alert Authoring (`en-US` / `es-US`):** Lets staff create, edit, and manage route-specific warning banners in English and Spanish with character-limit validation and custom action button labels.
+- **Schedule-Aware Disruption Messaging:** Associates alerts with inactive route schedules (such as weekday-only routes queried on weekends) so passengers receive clear advance-purchase guidance before completing a transaction.
 
-When a passenger attempts to purchase a ticket for a weekday-only route on a weekend, the system displays an informative pre-purchase alert allowing advance purchase while clarifying schedule restrictions.
-
-To resolve customer confusion over ambiguous 'Confirm / Dismiss' prompts, the module provides configurable button phrasing alongside a live canvas that accurately simulates the physical ticket vending machine screen before changes are staged.
-
-### Epic 5 : Configuration Review, Validation, and Publishing
+### Epic 5: Configuration Review, Validation, and Publishing
 
 **Lead:** *Lakshya J*
 
-This epic provides a deployment safeguard that prevents corrupted or unverified configurations from propagating to physical vending machines.
+Acts as a release gatekeeper to prevent unverified or inconsistent configurations from reaching physical TVMs:
 
-The module delivers a visual staging interface that compares pending rate and availability edits against active production values, highlighting modifications before commit.
-It automates validation against baseline transit datasets, ensuring the systematic elimination of all fifty known catalog discrepancies currently present in the sandbox.
-
-Once verified, the operator executes a catalog release via the catalog-publish endpoint, recording an immutable entry retrieved through audit-log-get to maintain full administrative transparency.
+- **Unified Staging Diff View:** Aggregates all pending fare and availability drafts in one review dashboard, comparing proposed changes against the live Caracal sandbox baseline.
+- **Automated Baseline Discrepancy Validation:** Audits the sandbox configuration against the NYW reference fare dataset (`nyw-sheet-2026-09-25.json`) to surface missing, surplus, or mismatched prices before release.
+- **Gated Catalog Publication & Audit History:** Restricts live catalog publishing to `CLIENT_SERVICES` administrators on `NYW_SANDBOX` and displays immutable publication releases alongside actor-attributed audit logs.
 
 ## Technical Architecture & REST API Integration
 
-The application is built on Java 25 utilizing the Spring Boot framework (Spring MVC, Spring Data JPA, and Spring Security) paired with Thymeleaf server-side templates, Bootstrap styling, and vanilla JavaScript for dynamic client-side interactions.
+- **Backend & Web Layer:** Built on **Java 25** and **Spring Boot 4.1.1** (Spring MVC, Spring Data JPA, Spring Security, Spring Session JDBC) with server-rendered **Thymeleaf** templates, **Bootstrap 5**, and modular vanilla JavaScript.
+- **Local PostgreSQL Persistence (Port `5433`):** Stores local staff credentials (`app_users`), HTTP sessions, uncommitted fare and availability drafts, and bilingual service alerts—kept isolated from Caracal's internal database on port `5432`.
+- **Server-to-Server Caracal Integration (Port `8080`):** Communicates directly with Caracal's Dockerized Go API (`http://localhost:8080/functions/<noun>-<verb>`) using Spring's synchronous **`RestClient`** and Java 25 Virtual Threads for parallel matrix hydration. Because all platform requests execute server-side in the Spring Boot BFF layer, no browser CORS proxy is required.
+- **Tenant Isolation:** Treats `NYW` as a read-only reference baseline, targets `NYW_SANDBOX` for staging and catalog publication, and supports multi-tenant Zonal previews (`METRA`) via externalized JSON metadata (`config/metra.json`).
 
-Persistent application data, including operator credentials, alert message schemas, operating schedules, and staging drafts—is stored in a managed PostgreSQL database hosted on Render.
+## Quick Start & Local Setup
 
-The system communicates with Caracal’s Dockerized Go backend via HTTP REST endpoints using Spring WebClient, utilizing a local development proxy to circumvent platform CORS restrictions and dynamically targeting isolated sandbox tenants.
-(API Documentation is available privately via Caracal's `student-kit` provided to the developers)
+> **Full Setup & Verification Guide:** For complete step-by-step instructions, port allocations, database seeding commands, and end-to-end verification checklists (formatted for both developers and AI agents), see **[HANDOFF.md](HANDOFF.md)**.
