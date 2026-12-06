@@ -597,3 +597,33 @@ Every alert is one row in `service_notices`, and its routes are rows in `service
 +--------------------------------------------------+
 ```
 :::
+
+---
+
+::: {.it3-added}
+## Known Bugs, Architectural Limitations & Future Backlog
+
+### Known Bugs
+
+| Bug | Effect | Suggested fix |
+|---|---|---|
+| Every station pair is listed as a route | The route list on the alert form includes station pairs that have no service, so an operator can attach an alert to a route that does not exist. | Show only served routes, using the rate-table lookup the fare grid already does. |
+| Tenant switcher text on the holiday page | The top bar reads "Switchable in Fare / Alert Views" on `/fares/alerts/holidays`, although the page works per tenant. | Add `HolidayController` to the controllers listed in `tenant/controller/TenantSwitcherAdvice.java`. |
+
+### Architectural Limitations
+
+| Limitation | Effect | Suggested resolution |
+|---|---|---|
+| Alerts are not delivered to ticket machines | Alerts are managed and stored in this application's PostgreSQL database, but Caracal has no endpoint to receive them, so riders do not see them yet. | Publish active alerts with the catalog once Caracal provides an endpoint. |
+| One time zone for every tenant | Every schedule check uses `America/New_York`, including for Metra (Chicago). | Read each terminal's time zone from Caracal's site data. |
+| Ended alerts stay Active | An alert past its end date stops showing and is marked "Ended", but its status stays Active until someone archives it. | Archive ended alerts automatically with a daily scheduled job. |
+| Limits are estimates | The 200 character message limit, the 20 character button limit and the default service hours have not been confirmed against a real TVM screen. Some Spanish labels, such as "Comprar para miércoles", go over 20 characters. | Confirm with NY Waterway and adjust `AlertLimits`. |
+
+### Future Backlog
+
+1. Deliver active alerts to ticket machines when Caracal provides an endpoint.
+2. Use each terminal's own time zone.
+3. List only routes Caracal serves.
+4. Archive ended alerts automatically.
+5. Confirm message and button limits, and real service hours, with NY Waterway.
+:::
