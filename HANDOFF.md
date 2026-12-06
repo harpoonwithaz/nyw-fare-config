@@ -364,7 +364,6 @@ With Caracal running on `8080` and `nyw-fare-config` running on `9876`, execute 
 - **Staged Availability Rules Not Overlaid on Fare Grid:** `/fares` overlays uncommitted price drafts (`fare_drafts`) onto the Caracal API baseline, but does not query or overlay staged availability changes (`availability_rules`). Cells staged as `NOT_SOLD` in Availability Management continue showing their baseline API status on `/fares` until published.
 - **Zonal Draft Precedence Across Pricing Dates:** Caracal's `price-simulate` evaluates `WhenCondition` schedule gates at the selected `pricingDate`, whereas `od-matrix-set` writes date-independent rules. Staged Zonal drafts in `fare_drafts` overlay by `(tenant, originZone, destZone, product)` regardless of the selected preview date, so switching to an off-window date still displays the staged draft price instead of `NOT_SOLD`.
 - **Unwired Frontend `FARE_CLASS` Selector:** `FARE_CLASS` (`FULL` / `REDUCED`) is implemented in the backend service layer for Zonal `price-simulate` calls, but no selector dropdown is exposed in the UI (defaulting Zonal queries to `FARE_CLASS = FULL`).
-- *[Placeholder — Add any additional Fare Grid notes or edge cases here.]*
 
 #### Ticket Availability and Product Lifecycle Management
 
