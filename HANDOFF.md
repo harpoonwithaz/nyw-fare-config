@@ -19,7 +19,7 @@ Two directories with similar names are used side-by-side locally. Do not confuse
 
 1. **`nyw-fare-config` (This Repository — Spring Boot MVC + BFF):**
    - Runs locally on **`http://localhost:9876`**.
-   - Owns its **own separate PostgreSQL database** (`nyw_fare_config` on port `5433`) storing local staff accounts (`app_users`), HTTP sessions (`SPRING_SESSION`), staged fare/availability drafts (`fare_drafts`, `availability_rules`, `temporal_conditions`), and bilingual service alerts (`service_alerts`, `route_schedules`).
+   - Owns its **own separate PostgreSQL database** (`nyw_fare_config` on port `5433`) storing local staff accounts (`app_users`), HTTP sessions (`SPRING_SESSION`), staged fare/availability drafts (`fare_drafts`, `availability_rules`, `temporal_conditions`), and service alerts (`service_notices`, `tenant_holidays`, `route_schedules`).
 2. **`nyw-fare-config-project` (Caracal `student-kit` / `poc` — Go API + 6-Container Docker Stack):**
    - Kept strictly outside this repository; never commit `nyw-fare-config-project` files or `.env` secrets into `nyw-fare-config`.
    - Runs a 6-container Docker Compose stack (`postgres`, `mariadb`, `redis`, `flipt`, `keycloak`, and the Go `server` API on **`http://localhost:8080`**).
@@ -237,7 +237,7 @@ DB_PASSWORD=postgres
 
 - **What happens on startup:**
   - `run.sh` / `run.ps1` loads `.env` into process environment variables and executes `spring-boot:run` with the default Spring profile.
-  - Spring Data JPA / Hibernate (`spring.jpa.hibernate.ddl-auto=update`) creates `app_users`, `fare_drafts`, `availability_rules`, `temporal_conditions`, `service_alerts`, and `route_schedules`.
+  - Spring Data JPA / Hibernate (`spring.jpa.hibernate.ddl-auto=update`) creates `app_users`, `fare_drafts`, `availability_rules`, `temporal_conditions`, `service_notices`, `tenant_holidays`, and `route_schedules`.
   - Spring Session JDBC (`spring.session.jdbc.initialize-schema=always`) creates `SPRING_SESSION` and `SPRING_SESSION_ATTRIBUTES`.
   - `MetraJsonZonalMetadataProvider` logs: `Loaded zonal metadata for tenant METRA from '.../config/metra.json'`.
   - Tomcat binds to **`http://localhost:9876`**.
@@ -325,9 +325,17 @@ With Caracal running on `8080` and `nyw-fare-config` running on `9876`, execute 
 1. Switch back to **`NYW_SANDBOX`** and open `/availability`.
 2. Select terminal `EDGEWTR`, toggle availability on a product (or add a recurring/temporary `when-condition` window), and click **Save Availability Drafts**.
 
-### 6.4 Bilingual Service Alerts (`/alerts`)
+### 6.4 Service Alerts (`/fares/alerts`)
 
-1. Navigate to `/alerts` under **`NYW_SANDBOX`**, create a bilingual (`en-US` / `es-US`) route service alert, and verify it renders in the alert table and can be archived/deleted by `CLIENT_SERVICES`.
+1. Under **`NYW_SANDBOX`**, open **Holidays** (`/fares/alerts/holidays`) and add "Christmas Day", December 25, every year.
+2. Open `/fares/alerts` and click **New alert**. Confirm the station and ticket lists load from Caracal and there is one message box per language the tenant supports.
+3. Enter an English message, tick **Sat** and **Sun** under **When it shows**, set service hours (e.g. 6:00 AM to 9:30 PM), tick **Show on holidays**, and select one route.
+4. Under **When will this show?**, confirm the 14-day preview marks Saturday and Sunday, and use **Test a date and time** on a Saturday to see the message and when the ticket is valid.
+5. Click **Save draft**, then **Make active** on the Drafts tab.
+6. Edit the active alert and save. Confirm the live version is unchanged and **Review changes** (`/fares/alerts/{id}/details`) shows old and new versions side by side, plus the history.
+7. Make the new version active and confirm the old version moves to the **Archived** tab. Click **Copy as draft** on it and confirm a new draft is created.
+8. Open **Showing now** (`/fares/alerts/now`) and confirm it lists every active alert a rider would see at this moment, in New York time.
+9. Sign in as `operator@nywaterway.com` and confirm **Archive** and **Delete** are not offered (they require `CLIENT_SERVICES`).
 
 ### 6.5 Configuration Review, Validation & Catalog Publishing (`/publishing/review`)
 
@@ -369,9 +377,14 @@ With Caracal running on `8080` and `nyw-fare-config` running on `9876`, execute 
 
 - *[Placeholder — Add known bugs, limitations, or boundaries for terminal availability toggles, temporal `when-condition` windows, or Zonal/O-D availability handling here.]*
 
-#### Bilingual Service Alerts
+#### Service Alerts
 
-- *[Placeholder — Add known bugs, limitations, or boundaries for bilingual (`en-US` / `es-US`) service alerts, route schedules, or TVM previews here.]*
+- **Alerts Are Not Delivered to Ticket Machines:** Alerts are created, scheduled and reviewed in this application and stored in its own database (`service_notices`), because Caracal has no endpoint to store or publish them. Riders will not see them until Caracal provides one; active alerts could then be published with the catalog.
+- **Single Time Zone:** All schedule checks (form preview, **Showing now**, rider check) use `America/New_York`, including for `METRA` (Chicago). Each terminal's time zone should be read from Caracal's site data.
+- **Every Station Pair Is Listed:** The route picker lists every origin/destination pair from `site-list`, including pairs with no service. It could be filtered using the rate-table lookup the fare grid already performs.
+- **Ended Alerts Stay Active:** An alert past its end date stops showing and is marked "Ended", but stays on the Active tab until someone archives it. A daily job could archive these automatically.
+- **Limits Not Confirmed With the Client:** The 200-character message limit, 20-character button label limit and default service hours (`AlertLimits`) are estimates and have not been checked against a real TVM screen.
+- **Tenant Switcher Text on the Holidays Page:** `/fares/alerts/holidays` works per tenant, but the top bar reads "Switchable in Fare / Alert Views". Fix: add `HolidayController` to the controllers listed in `tenant/controller/TenantSwitcherAdvice.java`.
 
 #### Configuration Review, Validation & Catalog Publishing
 
