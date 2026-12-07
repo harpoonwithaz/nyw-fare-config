@@ -24,6 +24,11 @@ Two directories with similar names are used side-by-side locally. Do not confuse
    - Kept strictly outside this repository; never commit `nyw-fare-config-project` files or `.env` secrets into `nyw-fare-config`.
    - Runs a 6-container Docker Compose stack (`postgres`, `mariadb`, `redis`, `flipt`, `keycloak`, and the Go `server` API on **`http://localhost:8080`**).
 
+### `docker-compose.yml` vs. `Dockerfile` in `nyw-fare-config`
+
+- **`docker-compose.yml` (Local PostgreSQL Database):** Used for local development (`make nyw-fare-config-db`) to run a dedicated PostgreSQL 16 container (`nyw-fare-config-db`) on host port `5433` and auto-seed `app_users` via `docker/postgres/init/01-seed-users.sql`.
+- **`Dockerfile` (Cloud Application Deployment):** Used to package the Spring Boot web application itself into a container image when hosting on Render.com. When running locally, Spring Boot executes directly on your host via `./run.sh` or `.\run.ps1` (`http://localhost:9876`) rather than through `Dockerfile`.
+
 ### `X-Actor` Header Flow & Operator Onboarding Constraint
 
 - Outbound HTTP requests from `HttpCaracalApiClient` attach an `X-Actor` header via `CaracalActorInterceptor`:
@@ -34,7 +39,7 @@ Two directories with similar names are used side-by-side locally. Do not confuse
 ### Agent Execution Instructions
 
 - **Claude Code (Autonomous CLI Execution):**
-  - Execute shell commands directly in the terminal (`nvm use`, `make up`, `curl`, `git clone`, `./run.sh`).
+  - Execute shell commands directly in the terminal (`nvm use`, `make up`, `curl`, `git clone`, `make nyw-fare-config-db`, `./run.sh`).
   - Remember that `nvm use` applies only to the current shell session; re-run `nvm use` if spawning a new subshell inside `nyw-fare-config-project`.
   - Validate every checkpoint's expected output before advancing to the next step.
 - **Claude Desktop / Web (Operator-Assisted Execution):**
@@ -45,16 +50,16 @@ Two directories with similar names are used side-by-side locally. Do not confuse
 
 ## 2. Prerequisites & Local Port Allocation
 
-### Required Tools & Exact Versions
+### Required Tools & Platform Notes
 
-| Tool | Required Version | Notes |
+| Tool | Required Version | Platform & Setup Notes |
 | :--- | :--- | :--- |
 | **Git** | Any recent version | Required to clone `nyw-fare-config` from GitHub. |
 | **JDK** | **Java 25** | Required by `pom.xml` (`<java.version>25</java.version>`). Maven wrapper (`./mvnw` / `mvnw.cmd`) is bundled in `nyw-fare-config`. |
 | **Node.js & `nvm`** | **`v20.19.4`** (`>= 20.19`) | Pinned in Caracal's `.nvmrc`. Older Node versions fail Prisma schema pushes with a parse error. |
-| **Docker Desktop** | Current (Compose v2) | Must be running before executing `make up` in `nyw-fare-config-project`. |
-| **GNU `make`** | Any recent version | Required to run Caracal `Makefile` targets (`make up`, `make student`, `make demo`, `make down`). |
-| **PostgreSQL** | **PostgreSQL 15+** (local) | Separate local server configured on **port `5433`** with a fresh database `nyw_fare_config` so it does not collide with Caracal's Docker Postgres on `5432`. |
+| **Docker & Compose v2** | Current | Required for both Caracal (`make up`) and `nyw-fare-config`'s PostgreSQL container (`make nyw-fare-config-db`).<br>• **macOS & Windows:** Install and launch **Docker Desktop** (on Windows, enable the **WSL 2** backend). Wait for the Docker daemon to finish starting before running `make` commands.<br>• **Linux (Ubuntu / Pop!_OS / Fedora):** Install **Docker Engine** and the **`docker-compose-plugin`** (`docker compose version`), start the daemon (`sudo systemctl enable --now docker`), and ensure your user is in the `docker` group (`sudo usermod -aG docker $USER`). |
+| **GNU `make`** | Any recent version | Runs Caracal targets (`make up`, `make student`, `make demo`, `make down`) and `nyw-fare-config` database targets (`make nyw-fare-config-db`). *(On Windows without `make`, run `docker compose up -d --wait` directly in PowerShell or WSL 2.)* |
+| **PostgreSQL** | **PostgreSQL 16 (Docker)** | No native host OS PostgreSQL installation is required. `make nyw-fare-config-db` runs PostgreSQL 16 inside Docker (`nyw-fare-config-db`) mapped to host port **`5433`** so it does not collide with Caracal's Docker Postgres on `5432`. |
 
 ### Required Local Config Files (`nyw-fare-config`)
 
@@ -68,7 +73,7 @@ Before starting `nyw-fare-config`, copy these two JSON files from the extracted 
 | Port | Service | Owner / Stack | Purpose |
 | :--- | :--- | :--- | :--- |
 | **`9876`** | Spring Boot (`Tomcat`) | `nyw-fare-config` (App Repo) | Main web UI and BFF server (`server.port=9876`) |
-| **`5433`** | PostgreSQL (Local) | `nyw-fare-config` (App Repo) | Local app DB (`nyw_fare_config`: users, sessions, drafts, alerts) |
+| **`5433`** | PostgreSQL (Docker: `nyw-fare-config-db`) | `nyw-fare-config` (App Repo) | Local app DB (`nyw_fare_config`: users, sessions, drafts, alerts) |
 | **`8080`** | Go API Server | `nyw-fare-config-project` (`poc`) | Caracal REST endpoints (`/functions/*`, `/health`) |
 | **`5432`** | PostgreSQL (Docker) | `nyw-fare-config-project` (`poc`) | Caracal authoritative system-of-record DB |
 | **`3306`** | MariaDB (Docker) | `nyw-fare-config-project` (`poc`) | Caracal compiled catalog / document store |
@@ -97,7 +102,7 @@ npm ci
 
 ### 3.2 Start the 6-Container Stack & Push Schema
 
-Ensure Docker Desktop is running, then execute:
+Ensure Docker Desktop / Docker Engine is running, then execute:
 
 ```bash
 make up
@@ -141,7 +146,7 @@ make demo TENANT=metra
 
 ### 3.5 Manually Onboard Operators in Caracal (`POST /functions/operator-create`)
 
-Because `nyw-fare-config` has no automated operator onboarding integration, register every local user email that will publish changes to `NYW_SANDBOX` directly via Caracal's `operator-create` endpoint:
+Because `nyw-fare-config` has no automated operator onboarding integration, register the seeded administrator email (`account@email.com`)—and any additional local user email that will publish changes to `NYW_SANDBOX`—directly via Caracal's `operator-create` endpoint:
 
 ```bash
 curl -s -X POST http://localhost:8080/functions/operator-create \
@@ -150,13 +155,13 @@ curl -s -X POST http://localhost:8080/functions/operator-create \
   -d '{
     "tenantCode": "NYW_SANDBOX",
     "name": "Client Services Admin",
-    "email": "admin@caracal.com",
+    "email": "account@email.com",
     "role": "ADMIN",
     "status": "ACTIVE"
   }'
 ```
 
-- **Expected output:** HTTP `200` JSON response confirming the created operator record.
+- **Expected output:** HTTP `200`/`201` JSON response confirming the created operator record.
 - Repeat this `curl` command for any additional local `CLIENT_SERVICES` or `OPERATOR` user emails (matching the exact email in `nyw-fare-config`'s `app_users` table). Without this registration, Caracal rejects mutations and catalog publications with `HTTP 403 Forbidden` (`{"error":"no operator for <email>"}`).
 
 ### 3.6 Full Platform Reset Command
@@ -178,22 +183,11 @@ Execute all commands in this section from your workspace parent directory and th
 ### 4.1 Clone the Official `nyw-fare-config` Repository
 
 ```bash
-git clone https://github.com/harpoonwithaz/nyw-fare-config.git
+git clone [https://github.com/harpoonwithaz/nyw-fare-config.git](https://github.com/harpoonwithaz/nyw-fare-config.git)
 cd nyw-fare-config
 ```
 
-### 4.2 Create a Fresh Local PostgreSQL Database (Port `5433`)
-
-Ensure your local PostgreSQL instance is running on **port `5433`** (leaving port `5432` free for Caracal's Docker Postgres) and create an empty `nyw_fare_config` database:
-
-```bash
-psql -h localhost -p 5433 -U postgres -c "CREATE DATABASE nyw_fare_config;"
-```
-
-- **Expected output:** `CREATE DATABASE`
-- **Schema Generation:** Do not manually create tables. On first startup, Spring Data JPA / Hibernate (`spring.jpa.hibernate.ddl-auto=update`) and Spring Session JDBC (`spring.session.jdbc.initialize-schema=always`) automatically generate all required tables, constraints, and indexes.
-
-### 4.3 Copy Required Reference JSON Assets into `config/`
+### 4.2 Copy Required Reference JSON Assets into `config/`
 
 `MetraJsonZonalMetadataProvider` and the NYW sheet validation service read two JSON files from `<nyw-fare-config>/config/` by default:
 
@@ -205,20 +199,62 @@ cp /path/to/nyw-fare-config-project/student-kit/data/nyw-sheet-2026-09-25.json c
 
 - **Verification:** Confirm both `config/metra.json` and `config/nyw-sheet-2026-09-25.json` are regular non-empty files (`config/` is gitignored; do not commit these files).
 
-### 4.4 Create `.env` in the `nyw-fare-config` Root
+### 4.3 Create `.env` in the `nyw-fare-config` Root
 
-Create `<nyw-fare-config>/.env` so `run.sh` / `run.ps1` inject local database and Caracal URLs:
+Copy `.env.example` to `.env` so `docker compose` and `run.sh` / `run.ps1` use the local Docker PostgreSQL database on port `5433` and Caracal API on port `8080`:
+
+```bash
+cp .env.example .env
+```
+
+Default `.env` values:
 
 ```env
 CARACAL_API_BASE_URL=http://localhost:8080
 CARACAL_METRA_CONFIG_PATH=config/metra.json
 CARACAL_NYW_SHEET_PATH=config/nyw-sheet-2026-09-25.json
+
+DB_PORT=5433
+POSTGRES_DB=nyw_fare_config
+POSTGRES_USER=postgres
+POSTGRES_PASSWORD=postgres
+
 DB_URL=jdbc:postgresql://localhost:5433/nyw_fare_config
 DB_USERNAME=postgres
 DB_PASSWORD=postgres
 ```
 
-*(Update `DB_USERNAME` and `DB_PASSWORD` to match your local PostgreSQL credentials on port `5433`.)*
+### 4.4 Start & Seed the Local PostgreSQL Container (`make nyw-fare-config-db`)
+
+Run the `Makefile` target from the `nyw-fare-config` root:
+
+```bash
+make nyw-fare-config-db
+```
+
+- **What it does:** Executes `docker compose up -d --wait`, starting the `nyw-fare-config-db` (`postgres:16-alpine`) container on host port **`5433`** (leaving `5432` free for Caracal), creating the `nyw_fare_config` database, and running `docker/postgres/init/01-seed-users.sql` on first initialization to create `app_users` and seed the initial `CLIENT_SERVICES` account.
+- **Expected output:** `Container nyw-fare-config-db  Healthy`
+- **Verify the seeded administrator row:**
+
+  ```bash
+  docker compose exec db psql -U postgres -d nyw_fare_config -c "SELECT id, email, username, role, enabled FROM app_users;"
+  ```
+
+  **Expected output:**
+
+  ```text
+   id |       email       | username |      role       | enabled
+  ----+-------------------+----------+-----------------+---------
+    1 | account@email.com | account  | CLIENT_SERVICES | t
+  ```
+
+- **Seeded Login Credentials (`http://localhost:9876/login`):**
+  - **Admin (`CLIENT_SERVICES`):** `account@email.com` or `account` / password: `Password#1234`
+- **Container Lifecycle Commands:**
+  - `make nyw-fare-config-db` — start container on `5433` (preserves stored users, drafts, and alerts).
+  - `make nyw-fare-config-db-stop` — stop container cleanly without deleting data.
+  - `make nyw-fare-config-db-reset` — wipe Docker volume and re-seed from `01-seed-users.sql`.
+  - *(Note: Running `make down` in Caracal's `nyw-fare-config-project` only tears down Caracal's stack; `nyw-fare-config-db` on `5433` remains untouched.)*
 
 ### 4.5 Start the Spring Boot Application (`http://localhost:9876`)
 
@@ -237,7 +273,7 @@ DB_PASSWORD=postgres
 
 - **What happens on startup:**
   - `run.sh` / `run.ps1` loads `.env` into process environment variables and executes `spring-boot:run` with the default Spring profile.
-  - Spring Data JPA / Hibernate (`spring.jpa.hibernate.ddl-auto=update`) creates `app_users`, `fare_drafts`, `availability_rules`, `temporal_conditions`, `service_notices`, `tenant_holidays`, and `route_schedules`.
+  - Spring Data JPA / Hibernate (`spring.jpa.hibernate.ddl-auto=update`) preserves the seeded `app_users` table and creates `fare_drafts`, `availability_rules`, `temporal_conditions`, `service_notices`, `tenant_holidays`, and `route_schedules`.
   - Spring Session JDBC (`spring.session.jdbc.initialize-schema=always`) creates `SPRING_SESSION` and `SPRING_SESSION_ATTRIBUTES`.
   - `MetraJsonZonalMetadataProvider` logs: `Loaded zonal metadata for tenant METRA from '.../config/metra.json'`.
   - Tomcat binds to **`http://localhost:9876`**.
@@ -249,24 +285,12 @@ DB_PASSWORD=postgres
 
   - **Expected output:** `200`
 
-### 4.6 Seed Initial Staff Accounts in Local PostgreSQL
+### 4.6 Provisioning Additional Staff Accounts (e.g., `OPERATOR`)
 
-`UserService.java` and `SecurityConfig.java` do **not** auto-seed default users at startup, and `/admin/**` requires `ROLE_CLIENT_SERVICES`. Once the first boot has created `app_users`, insert an initial `CLIENT_SERVICES` administrator (matching the exact email registered in Caracal via `POST /functions/operator-create` in Section 3.5) and an `OPERATOR` test account:
+`UserService.java` and `SecurityConfig.java` do **not** auto-seed users in Java at startup—user seeding is handled by `docker/postgres/init/01-seed-users.sql` (`account@email.com` / `Password#1234`). To test standard `OPERATOR` permissions (or add extra staff accounts):
 
-```bash
-psql -h localhost -p 5433 -U postgres -d nyw_fare_config <<'SQL'
-INSERT INTO app_users (email, username, password_hash, role, enabled)
-VALUES
-  ('admin@caracal.com', 'admin', '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy', 'CLIENT_SERVICES', true),
-  ('operator@nywaterway.com', 'operator', '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy', 'OPERATOR', true)
-ON CONFLICT (email) DO NOTHING;
-SQL
-```
-
-- **Seeded Credentials (both accounts):**
-  - **Admin (`CLIENT_SERVICES`):** `admin` or `admin@caracal.com` / password: `password`
-  - **Operator (`OPERATOR`):** `operator` or `operator@nywaterway.com` / password: `password`
-  - *(Change passwords after login via `/account/password` or provision additional accounts via `/admin/users/new`.)*
+- **Via Web UI (Recommended):** Sign in at `http://localhost:9876/login` as `account@email.com` (`Password#1234`), click **Create account** (`/admin/users/new`), and create an `OPERATOR` account (e.g., `operator@nywaterway.com`).
+- *(If that new user will publish changes to Caracal, also register their email via `POST /functions/operator-create` as shown in Section 3.5.)*
 
 ---
 
@@ -296,14 +320,14 @@ node --test src/test/js/*.test.mjs
 
 ## 6. Step 4 — End-to-End Manual / Browser Verification Checklist
 
-With Caracal running on `8080` and `nyw-fare-config` running on `9876`, execute the following end-to-end verification flow:
+With Caracal running on `8080`, `nyw-fare-config-db` running on `5433`, and `nyw-fare-config` running on `9876`, execute the following end-to-end verification flow:
 
 ### 6.1 Authentication and Access Control
 
-1. Navigate to `http://localhost:9876/login` and sign in as `admin@caracal.com` (`password`).
+1. Navigate to `http://localhost:9876/login` and sign in as `account@email.com` (or `account`) with password `Password#1234`.
 2. Confirm redirect to `/dashboard` showing **Create account**, **Manage users**, and **Change password** quick actions.
 3. Open **Manage users** (`/admin/users`) and verify alphabetical listing without exposed password hashes.
-4. Log out, sign in as `operator@nywaterway.com` (`password`), and confirm `/admin/users` returns `403 Forbidden` and only **Change password** appears on `/dashboard`. Sign back in as `admin@caracal.com`.
+4. Create an `OPERATOR` test user via **Create account** (`/admin/users/new`, e.g., `operator@nywaterway.com`), log out, sign in as that `OPERATOR` account, and confirm `/admin/users` returns `403 Forbidden` and only **Change password** appears on `/dashboard`. Sign back in as `account@email.com`.
 
 ### 6.2 O-D (`NYW_SANDBOX`) and Zonal (`METRA`) Fare Grids (`/fares`)
 
@@ -335,7 +359,7 @@ With Caracal running on `8080` and `nyw-fare-config` running on `9876`, execute 
 6. Edit the active alert and save. Confirm the live version is unchanged and **Review changes** (`/fares/alerts/{id}/details`) shows old and new versions side by side, plus the history.
 7. Make the new version active and confirm the old version moves to the **Archived** tab. Click **Copy as draft** on it and confirm a new draft is created.
 8. Open **Showing now** (`/fares/alerts/now`) and confirm it lists every active alert a rider would see at this moment, in New York time.
-9. Sign in as `operator@nywaterway.com` and confirm **Archive** and **Delete** are not offered (they require `CLIENT_SERVICES`).
+9. Sign in as the `OPERATOR` account created in Section 6.1 and confirm **Archive** and **Delete** are not offered (they require `CLIENT_SERVICES`). Sign back in as `account@email.com`.
 
 ### 6.5 Configuration Review, Validation & Catalog Publishing (`/publishing/review`)
 
@@ -346,7 +370,7 @@ With Caracal running on `8080` and `nyw-fare-config` running on `9876`, execute 
    - Verify pending counters reset to `0`, and `/fares` + `/availability` reflect the new Caracal baseline with staged badges cleared.
 4. Open the **History** tab on `/publishing/review`:
    - Confirm the new `CATALOG` publication appears in **Publication History**.
-   - Confirm `od-matrix-set`, `rate-assignment-update`, and `catalog-publish` entries appear in **Audit Log** attributed to `operator:admin@caracal.com`.
+   - Confirm `od-matrix-set`, `rate-assignment-update`, and `catalog-publish` entries appear in **Audit Log** attributed to `operator:account@email.com`.
 5. **Guardrail Check:** Switch tenant to `METRA` or `NYW` on `/publishing/review` and confirm publishing controls are hidden behind the `NYW_SANDBOX`-only warning banner.
 
 ---
