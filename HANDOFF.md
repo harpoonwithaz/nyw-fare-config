@@ -1,6 +1,6 @@
 # Local Development & Verification Guide (`nyw-fare-config`)
 
-> **Target Audience:** AI coding/testing agents (Claude Code, Claude Desktop/Web) and Caracal developers setting up, running, and verifying `nyw-fare-config` locally against the Dockerized Caracal platform.
+> **Purpose:** Step-by-step instructions for setting up, running, and verifying `nyw-fare-config` locally against the Dockerized Caracal platform, including system architecture notes and known limitations.
 
 ---
 
@@ -28,7 +28,7 @@ Two directories with similar names are used side-by-side locally. Do not confuse
 
 - Outbound HTTP requests from `HttpCaracalApiClient` attach an `X-Actor` header via `CaracalActorInterceptor`:
   - **System discovery calls** (e.g., `GET /functions/tenant-list`) send `X-Actor: system`.
-  - **Authenticated operator reads/writes** (e.g., `od-matrix-set`, `rate-assignment-update`, `when-condition-create`, `catalog-publish`) resolve the signed-in user's email from Spring Security (`ActorService`) and send `X-Actor: operator:<email>`.
+  - **Authenticated operator reads/writes** (e.g., `od-matrix-set`, `rate-assignment-update`, `catalog-publish`) resolve the signed-in user's email from Spring Security (`ActorService`) and send `X-Actor: operator:<email>`.
 - **Manual Operator Onboarding Required (`POST /functions/operator-create`):** `nyw-fare-config` manages local users in `app_users` (`UserService`) and **does not** call Caracal's `POST /functions/operator-create` when provisioning accounts. Caracal rejects mutating `/functions/*` requests with `HTTP 403 Forbidden` (`{"error":"no operator for <email>"}`) unless that email is registered in Caracal's database. Every local user email used to publish changes must be manually onboarded once via `POST /functions/operator-create` (see Section 3.5).
 
 ### Agent Execution Instructions
