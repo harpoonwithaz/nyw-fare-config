@@ -388,4 +388,24 @@ With Caracal running on `8080` and `nyw-fare-config` running on `9876`, execute 
 
 #### Configuration Review, Validation & Catalog Publishing
 
-- *[Placeholder — Add known bugs, limitations, or boundaries for draft diff review, reference sheet discrepancy validation, catalog publication, or audit log history here.]*
+- **Limited Publication Scope:** Configuration publishing currently supports origin-destination (OD) fare changes within NYW_SANDBOX. Zonal fare publishing and publication to additional tenant environments are not supported.
+
+- **Availability Publication Boundaries:** Publication supports terminal-wide availability changes without temporal conditions or product phase-outs. Route-specific availability changes, time-based restrictions, and product phase-outs are not currently supported.
+
+- **Missing Remote Rate Assignments:** Availability publication requires an existing compatible rate assignment on the Caracal platform. Drafts without a matching assignment are skipped and retained in the local database rather than published.
+
+- **Misleading Pending Publication Status:** Availability drafts with missing remote rate assignments may still appear as "Pending Publication" on the configuration review page. If all pending drafts are incompatible, the application may report "No pending configuration changes to publish" despite saved drafts being present.
+
+- **Time-Gated Fare Changes:** Publication of time-gated fares depends on the pricing date stored with the draft. Legacy drafts created before pricing-date persistence was introduced may require recreation. Editing existing drafts across different pricing dates requires further regression testing.
+
+- **Draft Review Baseline:** Fare review uses the original price recorded when the draft was saved rather than continuously retrieving the latest remote baseline. Stale baseline checks are performed during publication preparation.
+
+- **Reference Dataset Dependency:** Discrepancy validation depends on the supplied NY Waterway reference dataset. Changes to the official fare spreadsheet require the corresponding reference dataset to be updated.
+
+- **Caracal Operator Registration:** The authenticated application user must be registered as an operator in the Caracal API environment through `POST /functions/operator-create`. Application-level administrator permissions alone do not authorize remote mutations. Missing operator registration results in a `403 Forbidden` response.
+
+- **Partial Publication Failures:** Local database updates and remote Caracal mutations are not part of a single atomic transaction. If publication fails after some remote mutations have succeeded, those mutations are not automatically rolled back. Manual verification and reconciliation may be required before retrying.
+
+- **Concurrency Protection:** Publication uses an application-level `AtomicBoolean` guard to prevent overlapping publication requests within a single running application instance. This does not provide distributed locking across multiple application instances.
+
+- **Publication and Audit History:** History is dependent on records returned by the Caracal publication and audit-log APIs. Detailed historical configuration comparisons, advanced filtering, and configuration rollback are not currently supported.
