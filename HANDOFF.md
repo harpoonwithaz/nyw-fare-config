@@ -399,8 +399,10 @@ With Caracal running on `8080`, `nyw-fare-config-db` running on `5433`, and `nyw
 
 #### Ticket Availability and Product Lifecycle Management
 
-- *[Placeholder — Add known bugs, limitations, or boundaries for terminal availability toggles, temporal `when-condition` windows, or Zonal/O-D availability handling here.]*
-
+- **Temporal Conditions Cannot Define Price Discounts:** `TemporalCondition` only gates *when* a ticket product is sellable (`RECURRING_WEEKLY` days/hours or `TEMPORARY_PROMO` date ranges) and carries no price or percentage-discount fields; promotional fares must be priced separately on the Fare Grid (`/fares`) or in Caracal's `PriceRule` records.
+- **Sequential Zonal Simulation Latency (`METRA`):** In `GridMode.ZONAL`, `AvailabilityService.populateZonalAvailability` sequentially probes `POST /functions/price-simulate` across `(originZone, destZone)` pairs for each active product on page load, which can take several seconds when many products and zones are configured.
+- **Zonal Availability Operates at Station Level Without Zone-Pair Picker:** For Zonal tenants (`METRA`), `/availability` evaluates whether each product is sellable from the selected station's bound `ORIGIN_ZONE` across any valid destination zone, rather than offering a zone-to-zone destination selector like O-D mode.
+- **Date-Only Preview vs. Time-of-Day Window Evaluation:** The `pricingDate` filter on `/availability` evaluates whether local `TemporalCondition` rules are active on the selected calendar date (`LocalDate`), so intra-day `startTime`/`endTime` bounds are displayed in the badge summary (`06:00-22:00`) rather than simulated at a specific hour of the day.
 #### Service Alerts
 
 - **Alerts Are Not Delivered to Ticket Machines:** Alerts are created, scheduled and reviewed in this application and stored in its own database (`service_notices`), because Caracal has no endpoint to store or publish them. Riders will not see them until Caracal provides one; active alerts could then be published with the catalog.
