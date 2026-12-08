@@ -389,7 +389,36 @@ With Caracal running on `8080`, `nyw-fare-config-db` running on `5433`, and `nyw
 
 #### Authentication and Access Control
 
-- *[Placeholder — Add known bugs, limitations, or boundaries for local login, RBAC, session handling, or user administration here.]*
+- #### Epic 1: Authentication, Roles and User Management
+
+**Important before real use**
+
+* **Starter accounts.** On every start, the application creates five starter accounts (`admin`, `ceo`, `eldon`, `operator`, `user`) if they are missing. All of them use the password `1234`. If one is deleted, it comes back at the next restart. These accounts and the password must be removed or changed before the tool is used with real data.
+
+**Known issues**
+
+* **Occasional session error.** During development we saw one database error (a duplicate key on the saved login session) when two requests tried to store the same new login session at the same moment. It did not repeat reliably. If an error page appears right after signing in, refresh the page or sign in again.
+* **Operator accounts are separate from the Caracal platform.** Creating an account in this tool does not create a matching operator in Caracal. Changes sent to the platform carry the signed-in person's email, so that person must also exist as an operator on the Caracal side (see the operator onboarding steps in this document).
+
+**Limitations**
+
+* **Only two roles.** Operator (landing page and password change) and Client Services Admin (everything, plus creating, searching, changing and deleting users). There is no read-only Viewer role and no role limited to one client.
+* **No self-service account recovery.** Accounts are created only by an admin. There is no public sign-up, no "forgot password" and no admin "reset password" button. If someone forgets their password, an admin deletes the account and creates it again.
+* **Deleting is permanent.** The database has an `enabled` flag, and a disabled account is refused at login, but no screen can set it. Email addresses cannot be edited after an account is created.
+* **Password rules apply only to new passwords.** When an account is created or a password is changed, it must be 8 to 72 characters with an uppercase letter, a lowercase letter and a symbol. The 72 limit comes from the scrambling method (BCrypt). The starter accounts are exempt. There is no password expiry, no password history, no lockout after repeated wrong attempts and no two-step sign-in.
+* **Sessions.** People are signed out after 30 minutes without activity. The setting is `spring.session.timeout` in `application.properties`. Sessions are stored in the database, so a restart does not sign anyone out.
+* **Who is sent to Caracal.** Requests that change data go out as `X-Actor: operator:` followed by the signed-in person's email. Read-only requests go out as `X-Actor: system`, because the live platform rejects operator identities on reads.
+* **No account audit trail.** The tool does not record who created, changed or deleted a user account. Fare, availability and alert changes do record the person.
+* **No Google login.** It was planned and removed because it is not required.
+
+**Roadmap (suggested next steps)**
+
+1. Remove the starter accounts and make the first admin choose a password at first start.
+2. Add an admin "reset password" action and a "disable account" action, so people can be locked out without deleting their history.
+3. Add the read-only Viewer role and roles limited to one client, once the client confirms what each should see.
+4. Add a limit on repeated failed sign-ins and an audit log of account changes.
+5. Create or update the matching operator in Caracal when an account is created or changed.
+6. Offer single sign-on (for example, the client's own identity provider) if the client asks for it later.
 
 #### O-D and Zonal Fare Grid Management
 
