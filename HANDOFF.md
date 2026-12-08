@@ -183,7 +183,7 @@ Execute all commands in this section from your workspace parent directory and th
 ### 4.1 Clone the Official `nyw-fare-config` Repository
 
 ```bash
-git clone [https://github.com/harpoonwithaz/nyw-fare-config.git](https://github.com/harpoonwithaz/nyw-fare-config.git)
+git clonehttps://github.com/harpoonwithaz/nyw-fare-config.git
 cd nyw-fare-config
 ```
 
@@ -389,41 +389,21 @@ With Caracal running on `8080`, `nyw-fare-config-db` running on `5433`, and `nyw
 
 #### Authentication and Access Control
 
-- #### Epic 1: Authentication, Roles and User Management
-
-**Important before real use**
-
-* **Starter accounts.** On every start, the application creates five starter accounts (`admin`, `ceo`, `eldon`, `operator`, `user`) if they are missing. All of them use the password `1234`. If one is deleted, it comes back at the next restart. These accounts and the password must be removed or changed before the tool is used with real data.
-
-**Known issues**
-
-* **Occasional session error.** During development we saw one database error (a duplicate key on the saved login session) when two requests tried to store the same new login session at the same moment. It did not repeat reliably. If an error page appears right after signing in, refresh the page or sign in again.
-* **Operator accounts are separate from the Caracal platform.** Creating an account in this tool does not create a matching operator in Caracal. Changes sent to the platform carry the signed-in person's email, so that person must also exist as an operator on the Caracal side (see the operator onboarding steps in this document).
-
-**Limitations**
-
-* **Only two roles.** Operator (landing page and password change) and Client Services Admin (everything, plus creating, searching, changing and deleting users). There is no read-only Viewer role and no role limited to one client.
-* **No self-service account recovery.** Accounts are created only by an admin. There is no public sign-up, no "forgot password" and no admin "reset password" button. If someone forgets their password, an admin deletes the account and creates it again.
-* **Deleting is permanent.** The database has an `enabled` flag, and a disabled account is refused at login, but no screen can set it. Email addresses cannot be edited after an account is created.
-* **Password rules apply only to new passwords.** When an account is created or a password is changed, it must be 8 to 72 characters with an uppercase letter, a lowercase letter and a symbol. The 72 limit comes from the scrambling method (BCrypt). The starter accounts are exempt. There is no password expiry, no password history, no lockout after repeated wrong attempts and no two-step sign-in.
-* **Sessions.** People are signed out after 30 minutes without activity. The setting is `spring.session.timeout` in `application.properties`. Sessions are stored in the database, so a restart does not sign anyone out.
-* **Who is sent to Caracal.** Requests that change data go out as `X-Actor: operator:` followed by the signed-in person's email. Read-only requests go out as `X-Actor: system`, because the live platform rejects operator identities on reads.
-* **No account audit trail.** The tool does not record who created, changed or deleted a user account. Fare, availability and alert changes do record the person.
-* **No Google login.** It was planned and removed because it is not required.
-
-**Roadmap (suggested next steps)**
-
-1. Remove the starter accounts and make the first admin choose a password at first start.
-2. Add an admin "reset password" action and a "disable account" action, so people can be locked out without deleting their history.
-3. Add the read-only Viewer role and roles limited to one client, once the client confirms what each should see.
-4. Add a limit on repeated failed sign-ins and an audit log of account changes.
-5. Create or update the matching operator in Caracal when an account is created or changed.
-6. Offer single sign-on (for example, the client's own identity provider) if the client asks for it later.
+- **Default Seeded Administrator Account (`01-seed-users.sql`):** On first Docker volume initialization, `docker/postgres/init/01-seed-users.sql` seeds a single `CLIENT_SERVICES` account (`account@email.com` / `Password#1234`). Change this password or replace the account before using the tool with production data.
+- **Occasional Session Key Collision:** During development, a rare duplicate-key database error occurred on `SPRING_SESSION` when two concurrent requests attempted to persist the same new session simultaneously. Refreshing or signing in again resolves it immediately.
+- **Operator Accounts Are Separate from Caracal:** Creating an account in `nyw-fare-config` does not create a matching operator in Caracal. Outbound mutations send `X-Actor: operator:<email>`, so each publishing user must also exist in Caracal via `POST /functions/operator-create` (Section 3.5).
+- **Two Roles Only:** Supports `OPERATOR` (landing page, staging edits, availability, and non-destructive alert actions) and `CLIENT_SERVICES` (all features plus user administration, alert archiving/deletion, and catalog publication). There is no read-only Viewer role or single-tenant-scoped admin role.
+- **No Self-Service Account Recovery or Soft Disable UI:** Accounts are provisioned only by `CLIENT_SERVICES` admins; there is no public sign-up, password-reset flow, or UI toggle for the `enabled` column, and email addresses cannot be edited after creation.
+- **Password Policy & Session Timeout:** New passwords must be 8–72 characters (BCrypt 72-byte limit) with uppercase, lowercase, and special characters. There is no password expiry, failed-login lockout, or MFA. Sessions expire after 30 minutes of inactivity (`spring.session.timeout`) and persist across app restarts in PostgreSQL.
+- **Actor Header Routing (`X-Actor`):** Read-only discovery requests send `X-Actor: system`, while mutating requests send `X-Actor: operator:<email>`.
+- **No Account Audit Trail & No Google OAuth:** User creation/deletion events are not logged in an account audit table (unlike fare, availability, and alert changes). Google OAuth2 SSO was removed from scope per client guidance.
+- **Suggested Next Steps:** Prompt for initial admin password setup on first boot; add admin password reset and account disable actions; add a read-only Viewer role; add failed-login rate limiting and user-management audit logging; automate `operator-create` synchronization with Caracal.
 
 #### O-D and Zonal Fare Grid Management
 
+- **Write-Only Station-to-Zone API (`site-dimension-bind`) & Swappable Zonal Metadata (`MetraJsonZonalMetadataProvider`):** Caracal provides `POST /functions/site-dimension-bind` to write station-to-zone bindings, but exposes no read endpoint to query existing station-zone mappings, `ORIGIN_ZONE` lists, or `FARE_CLASS` values. At startup, `MetraJsonZonalMetadataProvider` parses local `config/metra.json` (via `caracal.api.metra-config-path`) using Jackson to extract `ORIGIN_ZONE` and `FARE_CLASS` dimension values alongside each site's station-to-zone binding. Because `HttpCaracalApiClient` delegates `fetchZones`, `fetchFareClasses`, and `fetchStationZoneBindings` to this provider behind the `CaracalApiClient` interface, future developers can swap in live Caracal read endpoints by replacing those provider delegations without changing service or UI layers.
 - **Staged Availability Rules Not Overlaid on Fare Grid:** `/fares` overlays uncommitted price drafts (`fare_drafts`) onto the Caracal API baseline, but does not query or overlay staged availability changes (`availability_rules`). Cells staged as `NOT_SOLD` in Availability Management continue showing their baseline API status on `/fares` until published.
-- **Zonal Draft Precedence Across Pricing Dates:** Caracal's `price-simulate` evaluates `WhenCondition` schedule gates at the selected `pricingDate`, whereas `od-matrix-set` writes date-independent rules. Staged Zonal drafts in `fare_drafts` overlay by `(tenant, originZone, destZone, product)` regardless of the selected preview date, so switching to an off-window date still displays the staged draft price instead of `NOT_SOLD`.
+- **Draft Precedence Across Pricing Dates (O-D & Zonal):** Caracal's `price-simulate` evaluates `WhenCondition` schedule gates at the selected `pricingDate`, whereas `od-matrix-set` writes date-independent rules. Staged drafts in `fare_drafts` overlay by `(tenant, origin, dest, product)` regardless of the selected preview date—in O-D mode, staging a fare draft for a time-gated product on a valid date (such as a weekend product on a weekend) and then switching `pricingDate` to a weekday when the product is not sold overlays the staged price rather than showing that cell as `NOT_SOLD`, with the same behavior occurring across off-window dates in Zonal mode.
 - **Unwired Frontend `FARE_CLASS` Selector:** `FARE_CLASS` (`FULL` / `REDUCED`) is implemented in the backend service layer for Zonal `price-simulate` calls, but no selector dropdown is exposed in the UI (defaulting Zonal queries to `FARE_CLASS = FULL`).
 
 #### Ticket Availability and Product Lifecycle Management
@@ -432,6 +412,7 @@ With Caracal running on `8080`, `nyw-fare-config-db` running on `5433`, and `nyw
 - **Sequential Zonal Simulation Latency (`METRA`):** In `GridMode.ZONAL`, `AvailabilityService.populateZonalAvailability` sequentially probes `POST /functions/price-simulate` across `(originZone, destZone)` pairs for each active product on page load, which can take several seconds when many products and zones are configured.
 - **Zonal Availability Operates at Station Level Without Zone-Pair Picker:** For Zonal tenants (`METRA`), `/availability` evaluates whether each product is sellable from the selected station's bound `ORIGIN_ZONE` across any valid destination zone, rather than offering a zone-to-zone destination selector like O-D mode.
 - **Date-Only Preview vs. Time-of-Day Window Evaluation:** The `pricingDate` filter on `/availability` evaluates whether local `TemporalCondition` rules are active on the selected calendar date (`LocalDate`), so intra-day `startTime`/`endTime` bounds are displayed in the badge summary (`06:00-22:00`) rather than simulated at a specific hour of the day.
+
 #### Service Alerts
 
 - **Alerts Are Not Delivered to Ticket Machines:** Alerts are created, scheduled and reviewed in this application and stored in its own database (`service_notices`), because Caracal has no endpoint to store or publish them. Riders will not see them until Caracal provides one; active alerts could then be published with the catalog.
@@ -443,24 +424,14 @@ With Caracal running on `8080`, `nyw-fare-config-db` running on `5433`, and `nyw
 
 #### Configuration Review, Validation & Catalog Publishing
 
-- **Limited Publication Scope:** Configuration publishing currently supports origin-destination (OD) fare changes within NYW_SANDBOX. Zonal fare publishing and publication to additional tenant environments are not supported.
-
+- **Limited Publication Scope:** Configuration publishing currently supports origin-destination (OD) fare changes within `NYW_SANDBOX`. Zonal fare publishing and publication to additional tenant environments are not supported.
 - **Availability Publication Boundaries:** Publication supports terminal-wide availability changes without temporal conditions or product phase-outs. Route-specific availability changes, time-based restrictions, and product phase-outs are not currently supported.
-
 - **Missing Remote Rate Assignments:** Availability publication requires an existing compatible rate assignment on the Caracal platform. Drafts without a matching assignment are skipped and retained in the local database rather than published.
-
 - **Misleading Pending Publication Status:** Availability drafts with missing remote rate assignments may still appear as "Pending Publication" on the configuration review page. If all pending drafts are incompatible, the application may report "No pending configuration changes to publish" despite saved drafts being present.
-
 - **Time-Gated Fare Changes:** Publication of time-gated fares depends on the pricing date stored with the draft. Legacy drafts created before pricing-date persistence was introduced may require recreation. Editing existing drafts across different pricing dates requires further regression testing.
-
 - **Draft Review Baseline:** Fare review uses the original price recorded when the draft was saved rather than continuously retrieving the latest remote baseline. Stale baseline checks are performed during publication preparation.
-
 - **Reference Dataset Dependency:** Discrepancy validation depends on the supplied NY Waterway reference dataset. Changes to the official fare spreadsheet require the corresponding reference dataset to be updated.
-
 - **Caracal Operator Registration:** The authenticated application user must be registered as an operator in the Caracal API environment through `POST /functions/operator-create`. Application-level administrator permissions alone do not authorize remote mutations. Missing operator registration results in a `403 Forbidden` response.
-
 - **Partial Publication Failures:** Local database updates and remote Caracal mutations are not part of a single atomic transaction. If publication fails after some remote mutations have succeeded, those mutations are not automatically rolled back. Manual verification and reconciliation may be required before retrying.
-
 - **Concurrency Protection:** Publication uses an application-level `AtomicBoolean` guard to prevent overlapping publication requests within a single running application instance. This does not provide distributed locking across multiple application instances.
-
 - **Publication and Audit History:** History is dependent on records returned by the Caracal publication and audit-log APIs. Detailed historical configuration comparisons, advanced filtering, and configuration rollback are not currently supported.
