@@ -91,7 +91,7 @@ Execute all commands in this section from the **`student-kit` directory inside t
 ### 3.1 Set Node Version & Install Dependencies
 
 ```bash
-cd /path/to/nyw-fare-config-project/student-kit
+cd /path/to/nyw-fare-config-project/
 nvm install
 nvm use
 node --version
@@ -183,7 +183,7 @@ Execute all commands in this section from your workspace parent directory and th
 ### 4.1 Clone the Official `nyw-fare-config` Repository
 
 ```bash
-git clonehttps://github.com/harpoonwithaz/nyw-fare-config.git
+git clone https://github.com/harpoonwithaz/nyw-fare-config.git
 cd nyw-fare-config
 ```
 
